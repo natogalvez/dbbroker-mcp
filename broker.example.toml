@@ -1,0 +1,35 @@
+# Config del broker. Copia este archivo como broker.toml en la raíz del proyecto
+# (broker.toml está en .gitignore: tus servidores y rutas no se suben al repo).
+# Aquí NO van secretos: solo dónde está el .kdbx y el NOMBRE de cada entrada.
+
+[keepass]
+cli = 'C:\AppsMisc\KeePassXC\keepassxc-cli.exe'
+database = 'C:\ruta\a\tu\base.kdbx'
+# key_file = 'C:\ruta\a\tu.keyx'      # si tu .kdbx usa key file
+
+[broker]
+# port = 0                 # 0 = puerto aleatorio (recomendado)
+confirm_timeout = 120      # segundos para aprobar una escritura antes de rechazarla sola
+# default_connection = "dev"
+
+# Valores por defecto para todas las conexiones (cada una puede sobreescribirlos)
+[defaults]
+driver = "ODBC Driver 18 for SQL Server"
+encrypt = true
+trust_server_certificate = false   # true si el servidor usa certificado autofirmado
+max_rows = 1000                    # tope de filas por result set
+query_timeout = 60                 # segundos
+write_policy = "confirm"           # confirm | trust | deny
+
+[connections.dev]
+server = 'localhost\SQLEXPRESS'
+database = 'MiBase'
+auth = "keepass"                   # "keepass" o "windows" (autenticación integrada, sin clave)
+keepass_entry = 'SQL/dev'          # ruta/nombre de la entrada dentro del .kdbx
+trust_server_certificate = true
+
+# [connections.prod]
+# server = 'sql-prod.miempresa.local'
+# database = 'ERP'
+# keepass_entry = 'SQL/prod-lectura'
+# write_policy = "deny"            # prod en solo lectura, sin importar lo que se apruebe

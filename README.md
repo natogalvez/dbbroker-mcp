@@ -1,2 +1,82 @@
-# dbbroker-mcp
-Let AI agents query your databases without ever seeing a password. A local broker holds the credentials in an admin-only vault; the MCP only gets query results. Writes need your approval.
+# sqlmcp: MCP para SQL Server sin credenciales a la vista
+
+```
+[ventana admin]                               [tu ventana]
+sqlmcp-broker ◄── 127.0.0.1 + HMAC ──► sqlmcp-server (MCP) ◄── stdio ──► Claude
+ │ master password (oculta) → keepassxc-cli → user/clave
+ │ conecta a SQL Server y descarta las credenciales
+ └ aprueba escrituras en esta ventana
+```
+
+- **El broker** lo arrancas tú antes de abrir Claude. Es el único proceso que ve las credenciales.
+- **El MCP** no tiene secretos: solo reenvía queries al broker.
+- El protocolo no tiene ninguna operación que devuelva credenciales, cadenas de conexión ni config de KeePass.
+  Usa JSON (nunca pickle), así un cliente no puede ejecutar código dentro del broker.
+- **Lecturas:** corren dentro de una transacción que **siempre** se revierte.
+- **Escrituras:** se aprueban en la ventana del broker. Una escritura es cualquier cosa con
+  INSERT/UPDATE/DELETE/MERGE/DDL/EXEC/INTO/USE…, o que no empiece con SELECT/WITH/DECLARE/SET/PRINT/IF/BEGIN.
+
+## Instalación
+
+```powershell
+cd C:\Projects\SQLMCP-own
+uv sync
+copy broker.example.toml broker.toml        # broker.toml está en .gitignore
+notepad broker.toml                         # ruta del .kdbx, nombre de la entrada, servidor
+claude mcp add --scope user sqlserver -- uv run --directory C:\Projects\SQLMCP-own sqlmcp-server
+```
+
+Cada entrada de KeePassXC usa sus campos estándar **UserName** y **Password**.
+
+## Uso diario
+
+```powershell
+.\start-broker.ps1 -Elevate     # abre el broker en una ventana admin y pide la master password
+claude                          # en tu ventana de siempre
+```
+
+### Teclas en la ventana del broker
+
+| Tecla | Acción |
+|---|---|
+| `t` | **Auto-aprobar escrituras** durante 30 min |
+| `c` | Auto-aprobar escrituras toda la sesión |
+| `r` | Revocar la auto-aprobación |
+| `k` | Reconectar perfiles caídos (vuelve a pedir la master password) |
+| `l` | Estado de las conexiones |
+| `q` | Salir |
+
+Cuando llega una escritura, el broker la muestra completa y pregunta
+`[s] Sí  [n] No  [t] Sí + 30 min  [c] Sí + toda la sesión`. Si no respondes en `confirm_timeout`, se rechaza.
+
+La auto-aprobación **solo** se activa desde el teclado del broker. Por diseño, Claude no puede activarla.
+
+Además, cada conexión tiene su `write_policy`:
+
+- `confirm` (default): pregunta cada escritura.
+- `trust`: aprueba siempre, útil para una base local de pruebas.
+- `deny`: solo lectura, y la tecla `t` no lo cambia.
+
+## Modelo de amenazas (léelo)
+
+| Riesgo | Mitigación |
+|---|---|
+| Claude lee variables de entorno o archivos de config | No hay secretos en ninguno. La config solo trae nombres. |
+| Claude lee la memoria del broker | El broker corre **elevado**: un proceso no elevado no puede abrir su memoria. |
+| Master password visible en la lista de procesos | Se pasa a `keepassxc-cli` por stdin, nunca como argumento. |
+| Errores del driver con datos del servidor | Los errores de login solo se muestran en la ventana del broker. Los errores de query van sin prefijos del driver. |
+| Claude habla directo con el broker | Puede hacerlo, con la clave de `%LOCALAPPDATA%\sqlmcp\broker.json`. Eso le da el mismo poder que el MCP y las mismas reglas de aprobación. |
+
+**Lo que la elevación NO cubre:** que el broker ejecute código que Claude pueda modificar.
+Hoy hay tres cosas así:
+
+1. **`C:\AppsMisc\KeePassXC`**: "Authenticated Users" tiene permiso **Modify**. Alguien podría reemplazar
+   `keepassxc-cli.exe` por uno que capture la master password.
+2. **Python** está en `%LOCALAPPDATA%`, que es escribible por tu usuario.
+3. **Este proyecto** (`C:\Projects\SQLMCP-own`) también es escribible.
+
+Para cerrar ese hueco, todo lo que ejecuta el broker tiene que vivir en una carpeta donde solo
+escriben los administradores (p. ej. `C:\Program Files\...`). Ver "Endurecimiento" (pendiente).
+
+En Python los strings no se pueden sobrescribir en memoria. "Descartar las credenciales" significa
+soltar las referencias, no borrar los bytes.
