@@ -70,13 +70,40 @@ Además, cada conexión tiene su `write_policy`:
 **Lo que la elevación NO cubre:** que el broker ejecute código que Claude pueda modificar.
 Hoy hay tres cosas así:
 
-1. **`C:\AppsMisc\KeePassXC`**: "Authenticated Users" tiene permiso **Modify**. Alguien podría reemplazar
-   `keepassxc-cli.exe` por uno que capture la master password.
+1. **keepassxc-cli**: ✅ **cubierto por el broker** (ver la sección siguiente). Antes de pedir la master
+   password, el broker exige una firma válida de KeePassXC en el exe **y** que nadie que no sea administrador
+   pueda modificar la carpeta, sus DLLs (casi ninguna está firmada) ni las carpetas de arriba. Si algo falla,
+   no pide la clave.
 2. **Python** está en `%LOCALAPPDATA%`, que es escribible por tu usuario.
 3. **Este proyecto** (`C:\Projects\SQLMCP-own`) también es escribible.
 
 Para cerrar ese hueco, todo lo que ejecuta el broker tiene que vivir en una carpeta donde solo
 escriben los administradores (p. ej. `C:\Program Files\...`). Ver "Endurecimiento" (pendiente).
+
+## Proteger keepassxc-cli
+
+Una versión portable en una carpeta de tu usuario (p. ej. `C:\AppsMisc\KeePassXC`) **no pasa** la
+verificación, y no conviene cerrarle los permisos porque la app portable necesita escribir su config.
+La solución es tener una copia del cli que use solo el broker, en una carpeta de administradores.
+En una PowerShell **como administrador**:
+
+```powershell
+robocopy C:\AppsMisc\KeePassXC "C:\Program Files\sqlmcp-keepassxc" /E
+```
+
+Luego, en `broker.toml`:
+
+```toml
+cli = 'C:\Program Files\sqlmcp-keepassxc\keepassxc-cli.exe'
+```
+
+La copia hereda los permisos de `Program Files`, donde solo escriben los administradores. Si temes que la
+carpeta original ya esté alterada, en vez de copiarla descomprime ahí el ZIP oficial de keepassxc.org.
+Cuando actualices KeePassXC, repite la copia.
+
+Para probar sin esto: `start-broker.ps1 -InsecureKeepass`. Esa opción no verifica nada.
+
+## Notas
 
 En Python los strings no se pueden sobrescribir en memoria. "Descartar las credenciales" significa
 soltar las referencias, no borrar los bytes.

@@ -8,7 +8,8 @@
 #>
 param(
     [switch]$Elevate,
-    [string]$Config
+    [string]$Config,
+    [switch]$InsecureKeepass   # omite la verificación de keepassxc-cli (solo pruebas)
 )
 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
@@ -16,6 +17,7 @@ $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIden
 
 $brokerArgs = @('run', '--directory', $PSScriptRoot, 'sqlmcp-broker')
 if ($Config) { $brokerArgs += @('--config', $Config) }
+if ($InsecureKeepass) { $brokerArgs += '--insecure-keepass' }
 
 if ($Elevate -and -not $isAdmin) {
     $uv = (Get-Command uv).Source

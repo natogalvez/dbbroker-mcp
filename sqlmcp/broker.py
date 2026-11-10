@@ -31,7 +31,7 @@ from typing import Any
 
 import pyodbc
 
-from . import protocol, sqlclass
+from . import cliverify, protocol, sqlclass
 
 # broker.toml en la raíz del proyecto (está en .gitignore; el repo solo trae broker.example.toml).
 DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "broker.toml"
@@ -238,8 +238,31 @@ class Broker:
             raise ValueError(f"default_connection '{self.default}' no existe")
         self.trust = Trust()
         self.running = True
+        self.insecure_keepass = False
 
     # -- conexión ----------------------------------------------------------
+
+    def keepass_cli_ok(self) -> bool:
+        """Firma + permisos de keepassxc-cli. Se revisa cada vez, ANTES de pedir la master password."""
+        if self.insecure_keepass:
+            info(_c("31;1", "--insecure-keepass: se omite la verificación de keepassxc-cli."))
+            return True
+        problems = cliverify.verify(self.kp["cli"])
+        if not problems:
+            info(_c("32", "keepassxc-cli verificado: firma de KeePassXC y carpeta solo modificable por administradores."))
+            return True
+        info(_c("31;1", f"keepassxc-cli NO es seguro ({len(problems)} problemas). No se pedirá la master password."))
+        for p in problems[:8]:
+            print("   " + p)
+        if len(problems) > 8:
+            print(f"   … y {len(problems) - 8} más")
+        print(
+            _c("33", "  Un proceso sin elevar podría modificar el cli o sus DLLs y robar la master password.\n"
+                     "  Solución: copia KeePassXC a una carpeta de administradores (ver README, 'Proteger keepassxc-cli')\n"
+                     "  y apunta 'cli' en broker.toml a esa copia."),
+            flush=True,
+        )
+        return False
 
     def connect_all(self, only_disconnected: bool = False) -> None:
         targets = [p for p in self.profiles.values() if not (only_disconnected and p.conn)]
@@ -251,8 +274,11 @@ class Broker:
             if any(p.auth == "keepass" for p in targets):
                 if not self.kp.get("cli") or not self.kp.get("database"):
                     raise ValueError("Falta [keepass] cli/database en la config")
-                _flush_keys()
-                master = getpass.getpass("Master password de KeePassXC (no se muestra): ")
+                if self.keepass_cli_ok():
+                    _flush_keys()
+                    master = getpass.getpass("Master password de KeePassXC (no se muestra): ")
+                else:
+                    targets = [p for p in targets if p.auth != "keepass"]
             for p in targets:
                 user = pwd = None
                 try:
@@ -476,6 +502,11 @@ def _is_admin() -> bool:
 def main() -> None:
     ap = argparse.ArgumentParser(description="Broker de conexiones SQL Server para sqlmcp.")
     ap.add_argument("-c", "--config", type=Path, default=DEFAULT_CONFIG, help=f"default: {DEFAULT_CONFIG}")
+    ap.add_argument(
+        "--insecure-keepass",
+        action="store_true",
+        help="omite la verificación de firma/permisos de keepassxc-cli (solo para pruebas)",
+    )
     args = ap.parse_args()
     os.system("")  # habilita colores ANSI en la consola de Windows
     if not args.config.exists():
@@ -483,6 +514,7 @@ def main() -> None:
     with args.config.open("rb") as f:
         cfg = tomllib.load(f)
     broker = Broker(cfg)
+    broker.insecure_keepass = args.insecure_keepass
     print(_c("1", "sqlmcp-broker") + _c("90", f"  · config: {args.config}"))
     if _is_admin():
         info(_c("32", "Corriendo ELEVADO: un proceso sin elevar (Claude) no puede leer la memoria de este."))

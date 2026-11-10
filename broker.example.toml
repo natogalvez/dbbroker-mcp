@@ -3,7 +3,8 @@
 # Aquí NO van secretos: solo dónde está el .kdbx y el NOMBRE de cada entrada.
 
 [keepass]
-cli = 'C:\AppsMisc\KeePassXC\keepassxc-cli.exe'
+# Debe estar en una carpeta solo-administradores (ver README, "Proteger keepassxc-cli"):
+cli = 'C:\Program Files\sqlmcp-keepassxc\keepassxc-cli.exe'
 database = 'C:\ruta\a\tu\base.kdbx'
 # key_file = 'C:\ruta\a\tu.keyx'      # si tu .kdbx usa key file
 
