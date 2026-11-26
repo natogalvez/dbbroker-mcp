@@ -285,13 +285,23 @@ class Broker:
         mode = mode or self.vault_cfg.get("mode") or "auto"
         name = name or self.vault_cfg.get("name") or "sqlmcp"
         if mode == "auto":
-            mode = "secure" if vault.VaultLocation.standard("secure", name).kdbx.exists() else "insecure"
+            secure = vault.VaultLocation.standard("secure", name)
+            insecure = vault.VaultLocation.standard("insecure", name)
+            if _is_admin():
+                if secure.kdbx.exists():
+                    return secure
+                if insecure.kdbx.exists():
+                    return insecure
+                raise VaultMissing(secure)  # no hay ninguna: se ofrece la segura
+            # Sin elevar no se puede ver dentro de la carpeta segura (es la idea), solo si existe.
+            if insecure.kdbx.exists():
+                return insecure
+            if secure.kdbx.parent.exists():
+                raise SystemExit(r"Hay una bóveda segura y el broker no corre elevado: usa broker\start-broker.ps1 (sin -NoElevate).")
+            raise VaultMissing(insecure)
         loc = vault.VaultLocation.standard(mode, name)
         if not loc.kdbx.exists():
-            raise SystemExit(
-                f"No existe la bóveda {loc.kdbx}.\n"
-                r"Créala con: broker\start-broker.ps1 -NewVault -Secure   (o -Insecure)"
-            )
+            raise VaultMissing(loc)
         return loc
 
     def check_vault(self) -> bool:
@@ -562,13 +572,17 @@ def _is_admin() -> bool:
         return False
 
 
-def new_vault(args: argparse.Namespace) -> None:
-    """-NewVault: crea la bóveda (o agrega conexiones a una existente)."""
-    mode = args.vault_mode
-    if mode not in ("secure", "insecure"):
-        sys.exit("-NewVault necesita -Secure (C:\\ProgramData, solo administradores) o -Insecure (broker\\vault).")
+class VaultMissing(Exception):
+    def __init__(self, loc: vault.VaultLocation) -> None:
+        super().__init__(str(loc.kdbx))
+        self.loc = loc
+
+
+def new_vault(args: argparse.Namespace, then_start: bool = False) -> None:
+    """-NewVault: crea la bóveda (o agrega conexiones a una existente). Default: segura."""
+    mode = args.vault_mode if args.vault_mode in ("secure", "insecure") else "secure"
     if mode == "secure" and not _is_admin():
-        sys.exit("-NewVault -Secure necesita correr elevado.")
+        sys.exit(r"La bóveda segura necesita correr elevado: usa broker\start-broker.ps1 (sin -NoElevate).")
     loc = vault.VaultLocation.standard(mode, args.vault or "sqlmcp")
     print(_c("1", "sqlmcp · nueva bóveda") + _c("90", f"  · {loc.kdbx}"))
     if mode == "secure":
@@ -623,9 +637,10 @@ def new_vault(args: argparse.Namespace) -> None:
         info(_c("32", f"{src} sobrescrito con ceros y borrado."))
         print(_c("33", "  Si lo editaste con un editor que guarda respaldos (Notepad de Windows 11, VS Code…),\n"
                        "  puede quedar una copia en su caché dentro de tu perfil."))
-    flag = "-Secure" if mode == "secure" else "-Insecure"
-    print(f"\nArranca el broker con: broker\\start-broker.ps1 {flag}"
-          + (f" -Vault {args.vault}" if args.vault else ""))
+    if not then_start:
+        flag = "" if mode == "secure" else " -Insecure"
+        print(f"\nArranca el broker con: broker\\start-broker.ps1{flag}"
+              + (f" -Vault {args.vault}" if args.vault else ""))
 
 
 def main() -> None:
@@ -661,7 +676,18 @@ def main() -> None:
     else:
         info(_c("33", "Corriendo SIN elevar: otro proceso tuyo podría leer la memoria de este."))
     broker.report_installation()
-    broker.location = broker.resolve_vault(args.vault_mode, args.vault)
+    try:
+        broker.location = broker.resolve_vault(args.vault_mode, args.vault)
+    except VaultMissing as m:
+        kind = "SEGURA" if m.loc.mode == "secure" else "INSEGURA"
+        info(_c("33;1", f"Todavía no hay bóveda ({m.loc.kdbx})."))
+        _flush_keys()
+        a = input(f"¿Crear ahora una bóveda {kind}? [S/n]: ").strip().lower()
+        if a not in ("", "s", "si", "sí", "y"):
+            sys.exit(r"Sin bóveda no hay conexiones. Créala con: broker\start-broker.ps1 -NewVault")
+        args.vault_mode = m.loc.mode
+        new_vault(args, then_start=True)
+        broker.location = broker.resolve_vault(m.loc.mode, args.vault)
     if args.connection:
         broker.only = [c.strip() for c in args.connection.split(",") if c.strip()]
     if broker.check_vault():

@@ -42,8 +42,12 @@ Necesitas [uv](https://docs.astral.sh/uv/) y el **ODBC Driver 18 for SQL Server*
 ### 1. Crear la bóveda
 
 ```powershell
-C:\Projects\SQLMCP-own\broker\start-broker.ps1 -NewVault -Secure
+C:\Projects\SQLMCP-own\broker\start-broker.ps1 -NewVault              # segura (default): pide UAC
+C:\Projects\SQLMCP-own\broker\start-broker.ps1 -NewVault -Insecure    # insegura: sin elevar
 ```
+
+Si te lo saltas no pasa nada: la primera vez que arranques el broker sin bóveda, te ofrece crearla ahí
+mismo y después arranca.
 
 Se abre una **ventana de edición del broker**, que funciona como un Notepad. Ahí puedes:
 - **pegar un connection string** tal cual (ODBC o ADO.NET) y ponerle nombre (`dev`, `prod`…); o
@@ -58,15 +62,16 @@ broker te avisa para que lo borres a mano.
 Para agregar más conexiones después, corre el mismo comando. Si prefieres no usar la ventana,
 `-Console` pregunta los datos en la consola, con la clave oculta.
 
-| | `-Secure` | `-Insecure` |
+| | Segura (default) | `-Insecure` |
 |---|---|---|
 | Dónde | `C:\ProgramData\sqlmcp-vault\` | `broker\vault\` |
 | Quién puede leer la bóveda y el key file | solo SYSTEM y Administradores | cualquier proceso de tu usuario |
 | ¿Claude podría leerla? | **No** (corre sin elevar) | Sí, si se lo propone |
+| El broker corre | elevado (UAC) | sin elevar: elevar no aporta si la bóveda ya es legible |
 
 **Importar desde un archivo** (opcional): copia `broker\config\conexiones.example.toml`, llénalo y corre
 ```powershell
-C:\Projects\SQLMCP-own\broker\start-broker.ps1 -NewVault -Secure -From C:\ruta\conexiones.toml
+C:\Projects\SQLMCP-own\broker\start-broker.ps1 -NewVault -From C:\ruta\conexiones.toml
 ```
 El broker lo importa y después **lo sobrescribe con ceros y lo borra**. Mientras el archivo existe,
 cualquier proceso de tu usuario lo puede leer. Además, algunos editores, como el Notepad de Windows 11
@@ -85,14 +90,15 @@ claude mcp add --scope user sqlserver -- uv run --directory C:\Projects\SQLMCP-o
 ## Uso diario
 
 ```powershell
-C:\Projects\SQLMCP-own\broker\start-broker.ps1     # pide UAC y abre la ventana del broker
+C:\Projects\SQLMCP-own\broker\start-broker.ps1     # abre la ventana del broker
 claude                                             # en tu ventana de siempre, cuando diga "Escuchando"
 ```
 
-- Sin opciones usa la bóveda segura si existe, y si no, la insegura. Para elegir: `-Secure` o `-Insecure`.
+- Sin opciones usa la bóveda segura si existe (pide UAC), y si no, la insegura (sin elevar).
+  Para forzar una: `-Secure` o `-Insecure`.
 - Por defecto conecta **todas** las conexiones de la bóveda. Para algunas: `-Connection dev` o
   `-Connection dev,prod`. Claude elige entre las conectadas por nombre.
-- Varias bóvedas: `-NewVault -Secure -Vault clientes`, y después `start-broker.ps1 -Vault clientes`.
+- Varias bóvedas: `-NewVault -Vault clientes`, y después `start-broker.ps1 -Vault clientes`.
 
 La primera vez, `start-broker.ps1` descarga Python y las dependencias **dentro de `broker\`**, verificadas
 con los hashes de `uv.lock`. **Claude no debe ejecutar este script**: todo se escribe en la ventana del

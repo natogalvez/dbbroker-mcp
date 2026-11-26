@@ -7,22 +7,24 @@
   config (config\) y, si es insegura, la bóveda (vault\). La primera vez descarga Python y las
   dependencias (verificadas con los hashes de uv.lock); después solo comprueba que estén al día.
 
-  Por defecto abre una ventana NUEVA, elevada y con -NoProfile: elevada para que un proceso sin
-  elevar no pueda leer su memoria ni la bóveda segura, y sin perfil porque tu perfil de PowerShell
-  es editable sin elevar.
+  Abre una ventana NUEVA con -NoProfile (tu perfil de PowerShell es editable sin elevar):
+    - bóveda segura (default): ventana ELEVADA, para que un proceso sin elevar no pueda leer su
+      memoria ni la bóveda;
+    - -Insecure: ventana SIN elevar (la bóveda ya es legible por tu usuario; elevar no aporta).
+  Si todavía no hay bóveda, ofrece crearla ahí mismo y luego arranca.
 
 .EXAMPLE
-  .\start-broker.ps1 -NewVault -Secure          # bóveda en C:\ProgramData\sqlmcp-vault (pregunta los datos)
-  .\start-broker.ps1 -NewVault -Insecure        # bóveda en broker\vault
-  .\start-broker.ps1 -NewVault -Secure -From C:\ruta\conexiones.toml   # importa y BORRA el archivo
+  .\start-broker.ps1 -NewVault                  # bóveda SEGURA en C:\ProgramData\sqlmcp-vault (ventana de edición)
+  .\start-broker.ps1 -NewVault -Insecure        # bóveda en broker\vault, sin elevar
+  .\start-broker.ps1 -NewVault -From C:\ruta\conexiones.toml   # importa y BORRA el archivo
   .\start-broker.ps1                            # arranca con la bóveda segura si existe, si no la insegura
-  .\start-broker.ps1 -Secure -Connection dev    # solo la conexión "dev" de la bóveda segura
+  .\start-broker.ps1 -Connection dev            # solo la conexión "dev"
 .PARAMETER NewVault
-  Crea la bóveda o le agrega conexiones. Requiere -Secure o -Insecure.
+  Crea la bóveda o le agrega conexiones. Default: segura.
 .PARAMETER Secure
-  Bóveda en C:\ProgramData\sqlmcp-vault: solo SYSTEM y Administradores pueden leerla.
+  Bóveda en C:\ProgramData\sqlmcp-vault: solo SYSTEM y Administradores pueden leerla. Requiere elevar.
 .PARAMETER Insecure
-  Bóveda en broker\vault: cualquier proceso de tu usuario puede leerla.
+  Bóveda en broker\vault: cualquier proceso de tu usuario puede leerla. Corre sin elevar.
 .PARAMETER From
   Con -NewVault: importa las conexiones de un .toml y después lo sobrescribe y borra.
 .PARAMETER Console
@@ -32,7 +34,7 @@
 .PARAMETER Connection
   Solo conectar estas conexiones (separadas por coma). Default: todas las de la bóveda.
 .PARAMETER NoElevate
-  Corre en esta misma ventana, sin elevar (menos seguro; no puede usar la bóveda segura).
+  Corre en esta misma ventana, sin elevar ni abrir otra (no puede usar la bóveda segura).
 .PARAMETER SetupOnly
   Solo prepara/actualiza el entorno y sale.
 #>
@@ -54,7 +56,15 @@ $root = $PSScriptRoot
 $ps = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
 
 if ($Secure -and $Insecure) { throw 'Usa -Secure o -Insecure, no los dos.' }
-if ($NewVault -and -not ($Secure -or $Insecure)) { throw '-NewVault necesita -Secure o -Insecure.' }
+if ($NewVault -and -not $Insecure) { $Secure = [switch]$true }   # -NewVault: segura por defecto
+if (-not $Secure -and -not $Insecure -and -not $Child) {
+    # Sin -Secure/-Insecure: si no hay bóveda segura pero sí una insegura, no hace falta elevar.
+    # (Sin elevar no se puede ver DENTRO de la carpeta segura, pero sí si la carpeta existe.)
+    $vname = if ($Vault) { $Vault } else { 'sqlmcp' }
+    $secureDir = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'sqlmcp-vault'
+    if (-not (Test-Path $secureDir) -and (Test-Path (Join-Path $root "vault\$vname.kdbx"))) { $Insecure = [switch]$true }
+}
+if ($Secure -and $NoElevate) { throw 'La bóveda segura necesita elevar: quita -NoElevate (o usa -Insecure).' }
 if ($Console -and -not $NewVault) { throw '-Console solo se usa con -NewVault.' }
 if ($From) {
     if (-not $NewVault) { throw '-From solo se usa con -NewVault.' }
@@ -70,9 +80,15 @@ if (-not $NoElevate -and -not $Child) {
         $v = (Get-Variable $opt).Value
         if ($v) { $argList += " -$opt `"$v`"" }
     }
-    Start-Process -FilePath $ps -Verb RunAs -ArgumentList $argList
-    if ($NewVault) { Write-Host 'Se abrió una ventana de administrador para crear la bóveda.' }
-    else { Write-Host 'Broker abierto en una ventana de administrador. Cuando diga "Escuchando", ya puedes correr: claude' }
+    if ($Insecure) {
+        Start-Process -FilePath $ps -ArgumentList $argList                 # ventana nueva, SIN elevar
+        $where = 'una ventana nueva (sin elevar)'
+    } else {
+        Start-Process -FilePath $ps -Verb RunAs -ArgumentList $argList     # ventana nueva, ELEVADA (UAC)
+        $where = 'una ventana de administrador'
+    }
+    if ($NewVault) { Write-Host "Se abrió $where para crear la bóveda." }
+    else { Write-Host "Broker abierto en $where. Cuando diga `"Escuchando`", ya puedes correr: claude" }
     return
 }
 
