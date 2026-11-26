@@ -333,7 +333,8 @@ def read(loc: VaultLocation, password: str | None = None, names: list[str] | Non
 
 
 # ---------------------------------------------------------------- registro de bóvedas
-# broker\config\vaults.json: solo informativo (nombre, modo, ruta, nombres de conexiones, fechas).
+# broker\config\vaults.json: solo informativo (nombre, modo, nombres de conexiones, fechas).
+# A propósito NO guarda rutas: para encontrar una bóveda hay que ir a buscarla.
 # El broker NO lo usa para abrir bóvedas; si se altera, lo peor es un listado incorrecto.
 
 REGISTRY = BROKER_ROOT / "config" / "vaults.json"
@@ -351,7 +352,8 @@ def register(loc: VaultLocation, name: str, connections: list[str]) -> None:
     key = f"{loc.mode}:{name}"
     now = datetime.now().isoformat(timespec="seconds")
     entry = reg.setdefault("vaults", {}).get(key) or {"created": now}
-    entry.update(name=name, mode=loc.mode, path=str(loc.kdbx), connections=sorted(connections), updated=now)
+    entry.pop("path", None)
+    entry.update(name=name, mode=loc.mode, connections=sorted(connections), updated=now)
     reg["vaults"][key] = entry
     REGISTRY.parent.mkdir(parents=True, exist_ok=True)
     REGISTRY.write_text(json.dumps(reg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -361,7 +363,7 @@ def list_vaults(elevated: bool) -> list[dict]:
     """Registro + bóvedas encontradas en disco. `status`: ok | falta | sin verificar | no registrada."""
     rows: dict[str, dict] = {}
     for key, v in load_registry().get("vaults", {}).items():
-        rows[key] = dict(v)
+        rows[key] = {k: val for k, val in v.items() if k != "path"}
     found: dict[str, Path] = {}
     for mode in ("insecure", "secure"):
         d = vault_dir(mode)
@@ -380,7 +382,7 @@ def list_vaults(elevated: bool) -> list[dict]:
     for key, f in found.items():
         if key not in rows:
             mode, name = key.split(":", 1)
-            rows[key] = {"name": name, "mode": mode, "path": str(f), "connections": [], "status": "no registrada"}
+            rows[key] = {"name": name, "mode": mode, "connections": [], "status": "no registrada"}
     return sorted(rows.values(), key=lambda r: (r.get("mode", ""), r.get("name", "")))
 
 

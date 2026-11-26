@@ -583,7 +583,6 @@ def list_vaults_cmd() -> None:
         kind = "SEGURA  " if r.get("mode") == "secure" else "INSEGURA"
         st = r.get("status", "")
         print(f"  {r.get('name', '?'):<16} {kind}  {_c(colors.get(st, '90'), st)}")
-        print(_c("90", f"      {r.get('path', '')}"))
         if r.get("connections"):
             print(f"      conexiones: {', '.join(r['connections'])}")
         if r.get("updated"):

@@ -282,3 +282,5 @@ def test_registro_de_bovedas(tmp_path, monkeypatch):
     assert rows["huerfana"]["status"] == "no registrada"
     ins.kdbx.unlink()
     assert {r["name"]: r for r in vault.list_vaults(elevated=False)}["a"]["status"] == "falta"
+    assert all("path" not in r for r in vault.list_vaults(elevated=False))
+    assert "path" not in vault.REGISTRY.read_text()
