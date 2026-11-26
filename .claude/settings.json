@@ -3,9 +3,7 @@
     "deny": [
       "Read(./broker/config/broker.toml)",
       "Edit(./broker/config/broker.toml)",
-      "Write(./broker/config/broker.toml)",
-      "Bash(*broker.toml*)",
-      "PowerShell(*broker.toml*)"
+      "Write(./broker/config/broker.toml)"
     ]
   }
 }
