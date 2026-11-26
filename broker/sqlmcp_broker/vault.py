@@ -17,6 +17,7 @@ import os
 import re
 import secrets
 import subprocess
+import time
 import tomllib
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -268,7 +269,18 @@ def open_or_create(loc: VaultLocation, password: str | None = None):
     from pykeepass import PyKeePass, create_database
 
     if loc.kdbx.exists():
-        return PyKeePass(str(loc.kdbx), password=password, keyfile=str(loc.key_file) if loc.key_file else None), False
+        keyfile = str(loc.key_file) if loc.key_file else None
+        for intento in range(10):
+            try:
+                return PyKeePass(str(loc.kdbx), password=password, keyfile=keyfile), False
+            except PermissionError:
+                # en Windows, "en uso por otro proceso" también llega como PermissionError (antivirus, KeePassXC…)
+                if intento == 9:
+                    raise PermissionError(
+                        f"no se pudo abrir {loc.kdbx.name}: otro programa la tiene abierta (¿otro broker, "
+                        "KeePassXC, el antivirus?) o faltan permisos. Ciérralo y vuelve a intentar."
+                    ) from None
+                time.sleep(0.5)
     if loc.key_file is None:
         raise ValueError("una bóveda nueva necesita key file")
     loc.kdbx.parent.mkdir(parents=True, exist_ok=True)

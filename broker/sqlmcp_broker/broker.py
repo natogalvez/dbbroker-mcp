@@ -630,6 +630,14 @@ def new_vault(args: argparse.Namespace, then_start: bool = False) -> None:
     else:
         info(_c("33", f"Bóveda INSEGURA en {loc.kdbx.parent}: cualquier proceso de tu usuario podrá leerla."))
 
+    # Si ya existe, abrirla ANTES de pedir datos: si está bloqueada, que falle sin hacerte pegar nada.
+    db = created = None
+    if loc.kdbx.exists():
+        try:
+            db, created = vault.open_or_create(loc)
+        except Exception as e:  # noqa: BLE001
+            sys.exit(f"No se pudo abrir la bóveda: {e}")
+
     src = Path(args.import_file).resolve() if args.import_file else None
     try:
         if src:
@@ -653,7 +661,8 @@ def new_vault(args: argparse.Namespace, then_start: bool = False) -> None:
     except Exception as e:  # noqa: BLE001
         sys.exit(f"Datos inválidos: {e}")
 
-    db, created = vault.open_or_create(loc)
+    if db is None:
+        db, created = vault.open_or_create(loc)
     saved = []
     for spec in specs:
         if vault.find(db, spec.name) is not None:
