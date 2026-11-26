@@ -256,10 +256,16 @@ def protect_dir(d: Path) -> None:
     """Carpeta que solo SYSTEM y Administradores pueden leer o escribir (requiere elevación)."""
     d.mkdir(parents=True, exist_ok=True)
     icacls = str(_sys32() / "icacls.exe")
-    for args in (
+    steps = [
         [str(d), "/setowner", "*S-1-5-32-544", "/T", "/C", "/Q"],
-        [str(d), "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", "/T", "/C", "/Q"],
-    ):
+        # Solo en la carpeta: aplicado con /T a un ARCHIVO, (OI)(CI) no le da nada y lo deja sin permisos
+        # (ni un administrador podía abrir la bóveda). Lo de adentro lo hereda.
+        [str(d), "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", "/C", "/Q"],
+    ]
+    if any(d.iterdir()):
+        # lo que ya existe vuelve a heredar de la carpeta (repara también archivos que quedaron sin permisos)
+        steps.append([str(d / "*"), "/reset", "/T", "/C", "/Q"])
+    for args in steps:
         r = subprocess.run([icacls, *args], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
         if r.returncode != 0:
             raise RuntimeError(f"icacls falló: {r.stdout.decode('utf-8', 'replace')}{r.stderr.decode('utf-8', 'replace')}")
