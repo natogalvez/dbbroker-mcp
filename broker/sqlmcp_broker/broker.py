@@ -678,16 +678,21 @@ def main() -> None:
     broker.report_installation()
     try:
         broker.location = broker.resolve_vault(args.vault_mode, args.vault)
-    except VaultMissing as m:
-        kind = "SEGURA" if m.loc.mode == "secure" else "INSEGURA"
-        info(_c("33;1", f"Todavía no hay bóveda ({m.loc.kdbx})."))
+    except VaultMissing:
+        info(_c("33;1", "Todavía no hay bóveda."))
         _flush_keys()
-        a = input(f"¿Crear ahora una bóveda {kind}? [S/n]: ").strip().lower()
-        if a not in ("", "s", "si", "sí", "y"):
+        while True:
+            a = input("¿Crear una bóveda ahora? [S: segura, I: insegura, N: no]: ").strip().lower()
+            if a in ("s", "i", "n"):
+                break
+        if a == "n":
             sys.exit(r"Sin bóveda no hay conexiones. Créala con: broker\start-broker.ps1 -NewVault")
-        args.vault_mode = m.loc.mode
+        mode = "secure" if a == "s" else "insecure"
+        if mode == "secure" and not _is_admin():
+            sys.exit(r"La bóveda segura necesita elevar: cierra esta ventana y corre broker\start-broker.ps1 -NewVault")
+        args.vault_mode = mode
         new_vault(args, then_start=True)
-        broker.location = broker.resolve_vault(m.loc.mode, args.vault)
+        broker.location = broker.resolve_vault(mode, args.vault)
     if args.connection:
         broker.only = [c.strip() for c in args.connection.split(",") if c.strip()]
     if broker.check_vault():
