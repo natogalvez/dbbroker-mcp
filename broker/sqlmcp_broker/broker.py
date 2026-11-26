@@ -32,8 +32,10 @@ import pyodbc
 
 from . import integrity, keepass, protocol, sqlclass
 
-# broker.toml en la raíz del proyecto (está en .gitignore; el repo solo trae broker.example.toml).
-DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "broker.toml"
+# Carpeta broker/: código, Python (.python), dependencias (.venv), caché de uv y config, todo adentro.
+BROKER_ROOT = Path(__file__).resolve().parent.parent
+# broker/config/broker.toml (en .gitignore; el repo solo trae broker.example.toml).
+DEFAULT_CONFIG = BROKER_ROOT / "config" / "broker.toml"
 LINK_ERRORS = ("08S01", "08001", "08003", "08004", "08007", "HYT01")
 TRUST_MINUTES = 30
 
@@ -215,19 +217,25 @@ class Broker:
             raise ValueError(f"default_connection '{self.default}' no existe")
         self.trust = Trust()
         self.running = True
-        self.insecure = False
+        # true = no pedir la master password salvo en modo protegido
+        self.require_protected = bool(b.get("require_protected", False))
         self.config_path: Path | None = None
         self.secure: bool | None = None  # resultado de check_installation()
 
     # -- verificación ------------------------------------------------------
 
     def integrity_targets(self) -> tuple[list[Path], Path | None]:
-        """Todo lo que toca la master password: Python, sus librerías, este código y la config."""
-        paths = [Path(sys.base_prefix), Path(sys.prefix), Path(__file__).resolve().parent]
+        """Todo lo que toca la master password: la carpeta broker/ entera (código, Python, librerías,
+        config) y, si Python o la config vinieran de otro lado, esas rutas también."""
+        candidates = [BROKER_ROOT, Path(sys.base_prefix), Path(sys.prefix)]
         if self.config_path:
-            paths.append(self.config_path)
+            candidates.append(self.config_path)
         if self.kp.get("key_file"):
-            paths.append(Path(self.kp["key_file"]))
+            candidates.append(Path(self.kp["key_file"]))
+        paths: list[Path] = []
+        for c in (p.resolve() for p in candidates):
+            if not any(c == p or p in c.parents for p in paths):
+                paths.append(c)
         signed = Path(self.kp["cli"]) if self.kp.get("backend", "pykeepass") == "cli" else None
         return paths, signed
 
@@ -240,28 +248,25 @@ class Broker:
             problems.insert(0, "el broker no corre elevado: un proceso sin elevar podría leer su memoria")
         return problems
 
-    def report_installation(self) -> None:
-        info("Verificando que nada de lo que toca la master password sea modificable sin elevar…")
+    def report_installation(self, verbose: bool = False) -> None:
         problems = self.check_installation()
         self.secure = not problems
         if self.secure:
-            info(_c("32;1", "INSTALACIÓN SEGURA: Python, librerías, código y config solo modificables por administradores."))
+            info(_c("32;1", "MODO PROTEGIDO: nada de lo que toca la master password es modificable sin elevar."))
             return
-        info(_c("31;1", f"INSTALACIÓN NO SEGURA ({len(problems)} problemas):"))
-        for p in problems[:8]:
-            print("   " + p)
-        if len(problems) > 8:
-            print(f"   … y {len(problems) - 8} más")
-        print(_c("33", "  Instala el broker con install-broker.ps1 (como administrador) y arráncalo desde\n"
-                       r"  C:\Program Files\sqlmcp\start-broker.ps1. Ver README."), flush=True)
+        info(_c("33;1", "MODO NORMAL: el broker nunca revela las credenciales, pero su código es modificable sin elevar."))
+        print(_c("33", "  Un agente con acceso a tu usuario podría alterarlo. Para blindarlo: broker\\install-protected.ps1 (README)."))
+        if verbose:
+            for p in problems[:8]:
+                print("   " + p)
+            if len(problems) > 8:
+                print(f"   … y {len(problems) - 8} más")
+        sys.stdout.flush()
 
     def may_ask_master(self) -> bool:
-        if self.secure:
+        if self.secure or not self.require_protected:
             return True
-        if self.insecure:
-            info(_c("31;1", "--insecure: se pedirá la master password aunque la instalación no sea segura."))
-            return True
-        info(_c("31;1", "No se pedirá la master password en una instalación no segura (usa --insecure solo para pruebas)."))
+        info(_c("31;1", "require_protected = true y no estás en modo protegido: no se pedirá la master password."))
         return False
 
     # -- conexión ----------------------------------------------------------
@@ -514,25 +519,19 @@ def _is_admin() -> bool:
 def main() -> None:
     ap = argparse.ArgumentParser(description="Broker de conexiones SQL Server para sqlmcp.")
     ap.add_argument("-c", "--config", type=Path, default=DEFAULT_CONFIG, help=f"default: {DEFAULT_CONFIG}")
-    ap.add_argument(
-        "--insecure",
-        action="store_true",
-        help="pide la master password aunque la instalación no sea segura (solo para pruebas)",
-    )
-    ap.add_argument("--check", action="store_true", help="solo verifica la instalación y sale (0 = segura)")
+    ap.add_argument("--check", action="store_true", help="solo verifica la instalación y sale (0 = protegida)")
     args = ap.parse_args()
     _enable_ansi()
     config = args.config.resolve()
     if not config.exists():
-        sys.exit(f"No existe la config: {config}\nCopia broker.example.toml como broker.toml y ajústala.")
+        sys.exit(f"No existe la config: {config}\nCopia config\\broker.example.toml como config\\broker.toml y ajústala.")
     with config.open("rb") as f:
         cfg = tomllib.load(f)
     broker = Broker(cfg)
-    broker.insecure = args.insecure
     broker.config_path = config
     print(_c("1", "sqlmcp-broker") + _c("90", f"  · config: {config}"))
     if args.check:
-        broker.report_installation()
+        broker.report_installation(verbose=True)
         sys.exit(0 if broker.secure else 1)
     if _is_admin():
         info(_c("32", "Corriendo ELEVADO: un proceso sin elevar (Claude) no puede leer la memoria de este."))

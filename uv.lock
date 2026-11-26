@@ -1128,36 +1128,28 @@ wheels = [
 
 [[package]]
 name = "sqlmcp"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "mcp" },
-    { name = "pykeepass" },
-    { name = "pyodbc" },
 ]
 
 [package.dev-dependencies]
-broker = [
+dev = [
     { name = "pykeepass" },
     { name = "pyodbc" },
-]
-dev = [
     { name = "pytest" },
 ]
 
 [package.metadata]
-requires-dist = [
-    { name = "mcp", specifier = ">=2.3,<3" },
-    { name = "pykeepass", specifier = ">=4.1" },
-    { name = "pyodbc", specifier = ">=5.1" },
-]
+requires-dist = [{ name = "mcp", specifier = ">=2.3,<3" }]
 
 [package.metadata.requires-dev]
-broker = [
+dev = [
     { name = "pykeepass", specifier = ">=4.1" },
     { name = "pyodbc", specifier = ">=5.1" },
+    { name = "pytest", specifier = ">=9.2.0" },
 ]
-dev = [{ name = "pytest", specifier = ">=9.2.0" }]
 
 [[package]]
 name = "sse-starlette"

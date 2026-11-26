@@ -1,0 +1,14 @@
+# Entorno del broker, separado del MCP. start-broker.ps1 lo crea en broker\.venv con un Python propio
+# en broker\.python, así todo lo que toca la master password queda dentro de esta carpeta.
+[project]
+name = "sqlmcp-broker"
+version = "0.2.0"
+description = "Broker de sqlmcp: mantiene la conexión a SQL Server; las credenciales nunca salen de aquí."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "pykeepass>=4.1",
+    "pyodbc>=5.1",
+]
+
+[tool.uv]
+package = false   # no se construye ni instala: run_broker.py carga el código desde esta carpeta

@@ -1,4 +1,8 @@
 .venv/
 __pycache__/
 *.pyc
-broker.toml
+broker/config/broker.toml
+broker/.python/
+broker/.venv/
+broker/.uv-cache/
+broker/bin/

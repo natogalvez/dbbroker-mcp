@@ -8,7 +8,7 @@ import socket
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import protocol
+from sqlmcp_broker import protocol
 
 CLIENT_TIMEOUT = 300  # una escritura puede esperar la confirmación humana
 
@@ -28,7 +28,7 @@ def _call(req: dict) -> dict:
     try:
         st = json.loads(protocol.state_file().read_text(encoding="utf-8"))
     except FileNotFoundError:
-        raise ToolError("El broker no está corriendo. Pídele al usuario que lo inicie (start-broker.ps1).")
+        raise ToolError("El broker no está corriendo. Pídele al usuario que lo inicie (broker\start-broker.ps1).")
     try:
         with socket.create_connection(("127.0.0.1", int(st["port"])), timeout=10) as s:
             s.settimeout(CLIENT_TIMEOUT)

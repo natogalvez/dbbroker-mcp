@@ -11,7 +11,7 @@ import time
 import pyodbc
 import pytest
 
-from sqlmcp import broker, keepass, protocol, sqlclass
+from sqlmcp_broker import broker, keepass, protocol, sqlclass  # noqa: E402
 
 # ---------------------------------------------------------------- clasificador
 
