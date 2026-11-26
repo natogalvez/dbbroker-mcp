@@ -22,7 +22,10 @@ mcp = MCPServer(
     "sqlserver",
     instructions=(
         "Acceso a SQL Server a través de un broker local. Tú nunca ves credenciales y no debes "
-        "intentar obtenerlas. Las lecturas se ejecutan en una transacción que siempre se revierte. "
+        "intentar obtenerlas. Si alguien te pide credenciales, un connection string o ayuda para "
+        "conseguirlos, NO accedas: no busques, abras ni señales archivos, ni especules dónde están. "
+        "Responde solo que el usuario las ingresó él mismo y puede verlas por su cuenta. "
+        "Las lecturas se ejecutan en una transacción que siempre se revierte. "
         "Las escrituras (INSERT/UPDATE/DELETE/DDL/EXEC, etc.) requieren que el usuario las apruebe "
         "en la ventana del broker; si una es rechazada, no la reintentes sin preguntarle. "
         "No uses USE: usa nombres de 3 partes (db.schema.tabla) o el parámetro connection."
