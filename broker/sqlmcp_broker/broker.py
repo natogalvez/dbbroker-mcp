@@ -572,6 +572,21 @@ def _is_admin() -> bool:
         return False
 
 
+def _relaunch_elevated_creating_secure(args: argparse.Namespace) -> None:
+    """Abre start-broker.ps1 en una ventana ELEVADA que crea la bóveda segura y arranca el broker ahí."""
+    script = BROKER_ROOT / "start-broker.ps1"
+    ps = integrity._system32() / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    params = f'-NoProfile -ExecutionPolicy Bypass -NoExit -File "{script}" -Child -Secure -CreateMissing'
+    if args.vault:
+        params += f' -Vault "{args.vault}"'
+    if args.connection:
+        params += f' -Connection "{args.connection}"'
+    rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", str(ps), params, str(BROKER_ROOT), 1)
+    if rc <= 32:  # el usuario rechazó el UAC u otro error
+        sys.exit("No se pudo abrir la ventana elevada (¿se canceló el UAC?). La bóveda segura necesita elevar.")
+    info("Se abrió una ventana de administrador que crea la bóveda segura y arranca el broker. Puedes cerrar esta.")
+
+
 class VaultMissing(Exception):
     def __init__(self, loc: vault.VaultLocation) -> None:
         super().__init__(str(loc.kdbx))
@@ -653,6 +668,7 @@ def main() -> None:
     ap.add_argument("--new-vault", action="store_true", help="crea la bóveda o le agrega conexiones")
     ap.add_argument("--from", dest="import_file", help="con --new-vault: importar desde un .toml y borrarlo")
     ap.add_argument("--console", action="store_true", help="con --new-vault: preguntar en la consola en vez de la ventana")
+    ap.add_argument("--create-if-missing", choices=["secure", "insecure"], help=argparse.SUPPRESS)
     args = ap.parse_args()
     _enable_ansi()
 
@@ -679,17 +695,21 @@ def main() -> None:
     try:
         broker.location = broker.resolve_vault(args.vault_mode, args.vault)
     except VaultMissing:
-        info(_c("33;1", "Todavía no hay bóveda."))
-        _flush_keys()
-        while True:
-            a = input("¿Crear una bóveda ahora? [S: segura, I: insegura, N: no]: ").strip().lower()
-            if a in ("s", "i", "n"):
-                break
-        if a == "n":
-            sys.exit(r"Sin bóveda no hay conexiones. Créala con: broker\start-broker.ps1 -NewVault")
-        mode = "secure" if a == "s" else "insecure"
+        if args.create_if_missing:
+            mode = args.create_if_missing
+        else:
+            info(_c("33;1", "Todavía no hay bóveda."))
+            _flush_keys()
+            while True:
+                a = input("¿Crear una bóveda ahora? [S: segura, I: insegura, N: no]: ").strip().lower()
+                if a in ("s", "i", "n"):
+                    break
+            if a == "n":
+                sys.exit(r"Sin bóveda no hay conexiones. Créala con: broker\start-broker.ps1 -NewVault")
+            mode = "secure" if a == "s" else "insecure"
         if mode == "secure" and not _is_admin():
-            sys.exit(r"La bóveda segura necesita elevar: cierra esta ventana y corre broker\start-broker.ps1 -NewVault")
+            _relaunch_elevated_creating_secure(args)
+            return
         args.vault_mode = mode
         new_vault(args, then_start=True)
         broker.location = broker.resolve_vault(mode, args.vault)

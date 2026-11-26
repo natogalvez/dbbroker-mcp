@@ -48,6 +48,7 @@ param(
     [string]$Connection,
     [switch]$NoElevate,
     [switch]$SetupOnly,
+    [switch]$CreateMissing,   # uso interno: si no hay bóveda, crearla sin preguntar (con -Secure/-Insecure)
     [switch]$Child   # uso interno: ya estamos en la ventana nueva
 )
 $ErrorActionPreference = 'Stop'
@@ -73,7 +74,7 @@ if ($From) {
 
 if (-not $NoElevate -and -not $Child) {
     $argList = "-NoProfile -ExecutionPolicy Bypass -NoExit -File `"$PSCommandPath`" -Child"
-    foreach ($sw in 'NewVault', 'Secure', 'Insecure', 'Console', 'SetupOnly') {
+    foreach ($sw in 'NewVault', 'Secure', 'Insecure', 'Console', 'SetupOnly', 'CreateMissing') {
         if ((Get-Variable $sw).Value) { $argList += " -$sw" }
     }
     foreach ($opt in 'From', 'Vault', 'Connection') {
@@ -134,4 +135,5 @@ if ($Connection) { $brokerArgs += @('--connection', $Connection) }
 if ($NewVault) { $brokerArgs += '--new-vault' }
 if ($From) { $brokerArgs += @('--from', $From) }
 if ($Console) { $brokerArgs += '--console' }
+if ($CreateMissing) { $brokerArgs += @('--create-if-missing', $(if ($Insecure) { 'insecure' } else { 'secure' })) }
 & $py @brokerArgs
