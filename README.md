@@ -45,10 +45,18 @@ Necesitas [uv](https://docs.astral.sh/uv/) y el **ODBC Driver 18 for SQL Server*
 C:\Projects\SQLMCP-own\broker\start-broker.ps1 -NewVault -Secure
 ```
 
-Se abre una ventana elevada que te pregunta los datos de cada conexión: nombre (`dev`, `prod`…),
-servidor, puerto, base, usuario y clave. También puedes pegar un connection string completo, en
-formato ODBC o ADO.NET. **La clave y el connection string se escriben ocultos y no tocan el disco.**
-Para agregar más conexiones después, corre el mismo comando.
+Se abre una **ventana de edición del broker**, que funciona como un Notepad. Ahí puedes:
+- **pegar un connection string** tal cual (ODBC o ADO.NET) y ponerle nombre (`dev`, `prod`…); o
+- llenar una o más conexiones con la plantilla (servidor, puerto, base, usuario, clave…).
+
+Presionas **Guardar** (o Ctrl+S) y listo. Lo que escribes **va de la ventana a la bóveda sin pasar por
+el disco**: no hay archivo que borrar, y no queda en ninguna caché, como sí pasa con el Notepad de
+Windows 11. La ventana corre elevada, así que un programa sin elevar no puede leer su contenido. Al
+cerrarla, **el portapapeles se vacía**. Si tienes activado el historial del portapapeles (Win+V), el
+broker te avisa para que lo borres a mano.
+
+Para agregar más conexiones después, corre el mismo comando. Si prefieres no usar la ventana,
+`-Console` pregunta los datos en la consola, con la clave oculta.
 
 | | `-Secure` | `-Insecure` |
 |---|---|---|
@@ -62,7 +70,8 @@ C:\Projects\SQLMCP-own\broker\start-broker.ps1 -NewVault -Secure -From C:\ruta\c
 ```
 El broker lo importa y después **lo sobrescribe con ceros y lo borra**. Mientras el archivo existe,
 cualquier proceso de tu usuario lo puede leer. Además, algunos editores, como el Notepad de Windows 11
-o VS Code, guardan copias en su caché dentro de tu perfil. Por eso la forma sin archivo es la recomendada.
+o VS Code, guardan copias en su caché dentro de tu perfil. Por eso la ventana del broker es la forma
+recomendada.
 
 **Respaldo:** si pierdes el key file (`.keyx`), pierdes la bóveda, aunque basta con crearla de nuevo.
 KeePassXC puede abrirla: *Abrir base de datos* → sin contraseña → key file.

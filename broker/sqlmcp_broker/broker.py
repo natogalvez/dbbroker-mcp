@@ -586,9 +586,22 @@ def new_vault(args: argparse.Namespace) -> None:
     try:
         if src:
             specs = vault.parse_import(src.read_text(encoding="utf-8"))
-        else:
+        elif args.console:
             print("Escribe los datos de la conexión. La clave o el connection string no se muestran.")
             specs = vault.ask_connections()
+        else:
+            info("Se abrió la ventana de edición: pega o escribe las conexiones y presiona Guardar.")
+            from . import editor
+
+            specs = editor.edit_connections()
+            info("Portapapeles vaciado.")
+            if editor.clipboard_history_enabled():
+                print(_c("33", "  Tienes activado el historial del portapapeles (Win+V): si pegaste un connection\n"
+                               "  string, sigue ahí. Bórralo con Win+V → 'Borrar todo'."))
+            if specs is None:
+                sys.exit("Cancelado: no se guardó nada.")
+    except SystemExit:
+        raise
     except Exception as e:  # noqa: BLE001
         sys.exit(f"Datos inválidos: {e}")
 
@@ -624,6 +637,7 @@ def main() -> None:
     ap.add_argument("--connection", help="solo estas conexiones, separadas por coma (default: todas)")
     ap.add_argument("--new-vault", action="store_true", help="crea la bóveda o le agrega conexiones")
     ap.add_argument("--from", dest="import_file", help="con --new-vault: importar desde un .toml y borrarlo")
+    ap.add_argument("--console", action="store_true", help="con --new-vault: preguntar en la consola en vez de la ventana")
     args = ap.parse_args()
     _enable_ansi()
 

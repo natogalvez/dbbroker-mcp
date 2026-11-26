@@ -25,6 +25,8 @@
   Bóveda en broker\vault: cualquier proceso de tu usuario puede leerla.
 .PARAMETER From
   Con -NewVault: importa las conexiones de un .toml y después lo sobrescribe y borra.
+.PARAMETER Console
+  Con -NewVault: pregunta los datos en la consola (clave oculta) en vez de abrir la ventana de edición.
 .PARAMETER Vault
   Nombre de la bóveda (default: sqlmcp), para tener varias.
 .PARAMETER Connection
@@ -39,6 +41,7 @@ param(
     [switch]$Secure,
     [switch]$Insecure,
     [string]$From,
+    [switch]$Console,
     [string]$Vault,
     [string]$Connection,
     [switch]$NoElevate,
@@ -52,6 +55,7 @@ $ps = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0
 
 if ($Secure -and $Insecure) { throw 'Usa -Secure o -Insecure, no los dos.' }
 if ($NewVault -and -not ($Secure -or $Insecure)) { throw '-NewVault necesita -Secure o -Insecure.' }
+if ($Console -and -not $NewVault) { throw '-Console solo se usa con -NewVault.' }
 if ($From) {
     if (-not $NewVault) { throw '-From solo se usa con -NewVault.' }
     $From = (Resolve-Path -LiteralPath $From).Path   # ruta absoluta: la ventana nueva arranca en otra carpeta
@@ -59,7 +63,7 @@ if ($From) {
 
 if (-not $NoElevate -and -not $Child) {
     $argList = "-NoProfile -ExecutionPolicy Bypass -NoExit -File `"$PSCommandPath`" -Child"
-    foreach ($sw in 'NewVault', 'Secure', 'Insecure', 'SetupOnly') {
+    foreach ($sw in 'NewVault', 'Secure', 'Insecure', 'Console', 'SetupOnly') {
         if ((Get-Variable $sw).Value) { $argList += " -$sw" }
     }
     foreach ($opt in 'From', 'Vault', 'Connection') {
@@ -113,4 +117,5 @@ if ($Vault) { $brokerArgs += @('--vault', $Vault) }
 if ($Connection) { $brokerArgs += @('--connection', $Connection) }
 if ($NewVault) { $brokerArgs += '--new-vault' }
 if ($From) { $brokerArgs += @('--from', $From) }
+if ($Console) { $brokerArgs += '--console' }
 & $py @brokerArgs

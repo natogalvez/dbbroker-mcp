@@ -251,3 +251,17 @@ def test_shred_borra(tmp_path):
     f.write_text("password = 'x'")
     vault.shred(f)
     assert not f.exists()
+
+
+def test_editor_connection_string_suelto_y_toml():
+    from sqlmcp_broker import editor
+
+    t = editor.TEMPLATE + "Server=h,1500;Database=d;User Id=u;Password=p;TrustServerCertificate=yes\n"
+    [s] = editor.parse_editor_text(t, "prod")
+    assert (s.name, s.server, s.port, s.user, s.password, s.trust_server_certificate) == ("prod", "h", 1500, "u", "p", True)
+    specs = editor.parse_editor_text(editor.TEMPLATE + "[connections.a]\nserver='x'\nuser='u'\npassword='p'\n", "ignorado")
+    assert [s.name for s in specs] == ["a"]
+    with pytest.raises(ValueError, match="ninguna conexión"):
+        editor.parse_editor_text(editor.TEMPLATE, "dev")
+    with pytest.raises(ValueError, match="nombre de la conexión"):
+        editor.parse_editor_text("Server=h;UID=u;PWD=p", "  ")
