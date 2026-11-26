@@ -1,12 +1,17 @@
 # Config del broker. Copia este archivo como broker.toml en la raíz del proyecto
 # (broker.toml está en .gitignore: tus servidores y rutas no se suben al repo).
+# install-broker.ps1 te lo muestra y lo copia a C:\Program Files\sqlmcp\broker.toml,
+# que es el que usa el broker instalado.
 # Aquí NO van secretos: solo dónde está el .kdbx y el NOMBRE de cada entrada.
 
 [keepass]
-# Debe estar en una carpeta solo-administradores (ver README, "Proteger keepassxc-cli"):
-cli = 'C:\Program Files\sqlmcp-keepassxc\keepassxc-cli.exe'
 database = 'C:\ruta\a\tu\base.kdbx'
 # key_file = 'C:\ruta\a\tu.keyx'      # si tu .kdbx usa key file
+
+# backend = "pykeepass" (default): el broker abre el .kdbx él mismo, no necesita KeePassXC instalado.
+# backend = "cli": usa keepassxc-cli; debe estar en una carpeta solo-administradores (ver README).
+# backend = "cli"
+# cli = 'C:\Program Files\sqlmcp-keepassxc\keepassxc-cli.exe'
 
 [broker]
 # port = 0                 # 0 = puerto aleatorio (recomendado)

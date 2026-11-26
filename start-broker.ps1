@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-  Arranca el broker de sqlmcp. Córrelo ANTES de abrir Claude, en su propia ventana.
+  MODO DESARROLLO: arranca el broker desde el repo (NO seguro: el código es editable sin elevar).
+  Para uso real: install-broker.ps1 y luego C:\Program Files\sqlmcp\start-broker.ps1.
 .PARAMETER Elevate
   Si no estás como admin, abre una ventana nueva elevada para el broker (recomendado).
 .PARAMETER Config
@@ -9,7 +10,7 @@
 param(
     [switch]$Elevate,
     [string]$Config,
-    [switch]$InsecureKeepass   # omite la verificación de keepassxc-cli (solo pruebas)
+    [switch]$Insecure   # pide la master password aunque la instalación no sea segura (pruebas)
 )
 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
@@ -17,7 +18,7 @@ $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIden
 
 $brokerArgs = @('run', '--directory', $PSScriptRoot, 'sqlmcp-broker')
 if ($Config) { $brokerArgs += @('--config', $Config) }
-if ($InsecureKeepass) { $brokerArgs += '--insecure-keepass' }
+if ($Insecure) { $brokerArgs += '--insecure' }
 
 if ($Elevate -and -not $isAdmin) {
     $uv = (Get-Command uv).Source

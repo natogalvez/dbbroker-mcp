@@ -21,7 +21,6 @@ import os
 import re
 import secrets
 import socket
-import subprocess
 import sys
 import time
 import tomllib
@@ -31,7 +30,7 @@ from typing import Any
 
 import pyodbc
 
-from . import cliverify, protocol, sqlclass
+from . import integrity, keepass, protocol, sqlclass
 
 # broker.toml en la raíz del proyecto (está en .gitignore; el repo solo trae broker.example.toml).
 DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "broker.toml"
@@ -154,28 +153,6 @@ class Profile:
         self.conn = conn
 
 
-def keepass_read(kp: dict, master: str, entry: str) -> tuple[str, str]:
-    cmd = [kp["cli"], "show", "-q", "-s", "-a", "UserName", "-a", "Password"]
-    if kp.get("key_file"):
-        cmd += ["-k", kp["key_file"]]
-    cmd += [kp["database"], entry]
-    # Master password por stdin, nunca como argumento (los argumentos se ven en la lista de procesos).
-    r = subprocess.run(
-        cmd,
-        input=(master + "\n").encode("utf-8"),
-        capture_output=True,
-        timeout=60,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-    )
-    if r.returncode != 0:
-        err = r.stderr.decode("utf-8", "replace").strip()
-        raise RuntimeError(f"keepassxc-cli falló para '{entry}': {err}")
-    lines = r.stdout.decode("utf-8").split("\n")
-    if len(lines) < 2:
-        raise RuntimeError(f"keepassxc-cli no devolvió usuario y clave para '{entry}'")
-    return lines[0].rstrip("\r"), lines[1].rstrip("\r")
-
-
 # ---------------------------------------------------------------- resultados
 
 
@@ -238,31 +215,56 @@ class Broker:
             raise ValueError(f"default_connection '{self.default}' no existe")
         self.trust = Trust()
         self.running = True
-        self.insecure_keepass = False
+        self.insecure = False
+        self.config_path: Path | None = None
+        self.secure: bool | None = None  # resultado de check_installation()
 
-    # -- conexión ----------------------------------------------------------
+    # -- verificación ------------------------------------------------------
 
-    def keepass_cli_ok(self) -> bool:
-        """Firma + permisos de keepassxc-cli. Se revisa cada vez, ANTES de pedir la master password."""
-        if self.insecure_keepass:
-            info(_c("31;1", "--insecure-keepass: se omite la verificación de keepassxc-cli."))
-            return True
-        problems = cliverify.verify(self.kp["cli"])
-        if not problems:
-            info(_c("32", "keepassxc-cli verificado: firma de KeePassXC y carpeta solo modificable por administradores."))
-            return True
-        info(_c("31;1", f"keepassxc-cli NO es seguro ({len(problems)} problemas). No se pedirá la master password."))
+    def integrity_targets(self) -> tuple[list[Path], Path | None]:
+        """Todo lo que toca la master password: Python, sus librerías, este código y la config."""
+        paths = [Path(sys.base_prefix), Path(sys.prefix), Path(__file__).resolve().parent]
+        if self.config_path:
+            paths.append(self.config_path)
+        if self.kp.get("key_file"):
+            paths.append(Path(self.kp["key_file"]))
+        signed = Path(self.kp["cli"]) if self.kp.get("backend", "pykeepass") == "cli" else None
+        return paths, signed
+
+    def check_installation(self) -> list[str]:
+        paths, signed = self.integrity_targets()
+        problems = integrity.verify(paths=paths, signed=signed)
+        if not sys.flags.isolated:
+            problems.insert(0, "Python no corre en modo aislado (-I): variables de entorno del usuario podrían cargar código")
+        if not _is_admin():
+            problems.insert(0, "el broker no corre elevado: un proceso sin elevar podría leer su memoria")
+        return problems
+
+    def report_installation(self) -> None:
+        info("Verificando que nada de lo que toca la master password sea modificable sin elevar…")
+        problems = self.check_installation()
+        self.secure = not problems
+        if self.secure:
+            info(_c("32;1", "INSTALACIÓN SEGURA: Python, librerías, código y config solo modificables por administradores."))
+            return
+        info(_c("31;1", f"INSTALACIÓN NO SEGURA ({len(problems)} problemas):"))
         for p in problems[:8]:
             print("   " + p)
         if len(problems) > 8:
             print(f"   … y {len(problems) - 8} más")
-        print(
-            _c("33", "  Un proceso sin elevar podría modificar el cli o sus DLLs y robar la master password.\n"
-                     "  Solución: copia KeePassXC a una carpeta de administradores (ver README, 'Proteger keepassxc-cli')\n"
-                     "  y apunta 'cli' en broker.toml a esa copia."),
-            flush=True,
-        )
+        print(_c("33", "  Instala el broker con install-broker.ps1 (como administrador) y arráncalo desde\n"
+                       r"  C:\Program Files\sqlmcp\start-broker.ps1. Ver README."), flush=True)
+
+    def may_ask_master(self) -> bool:
+        if self.secure:
+            return True
+        if self.insecure:
+            info(_c("31;1", "--insecure: se pedirá la master password aunque la instalación no sea segura."))
+            return True
+        info(_c("31;1", "No se pedirá la master password en una instalación no segura (usa --insecure solo para pruebas)."))
         return False
+
+    # -- conexión ----------------------------------------------------------
 
     def connect_all(self, only_disconnected: bool = False) -> None:
         targets = [p for p in self.profiles.values() if not (only_disconnected and p.conn)]
@@ -270,29 +272,39 @@ class Broker:
             info("Todos los perfiles están conectados.")
             return
         master: str | None = None
+        creds: dict[str, tuple[str, str]] = {}
         try:
-            if any(p.auth == "keepass" for p in targets):
-                if not self.kp.get("cli") or not self.kp.get("database"):
-                    raise ValueError("Falta [keepass] cli/database en la config")
-                if self.keepass_cli_ok():
+            kp_targets = [p for p in targets if p.auth == "keepass"]
+            if kp_targets:
+                if not self.kp.get("database"):
+                    raise ValueError("Falta [keepass] database en la config")
+                if self.kp.get("backend", "pykeepass") == "cli" and not self.kp.get("cli"):
+                    raise ValueError("backend = 'cli' requiere [keepass] cli")
+                if self.may_ask_master():
                     _flush_keys()
                     master = getpass.getpass("Master password de KeePassXC (no se muestra): ")
+                    try:
+                        creds = keepass.read(self.kp, master, sorted({p.entry or "" for p in kp_targets}))
+                    except Exception as e:  # noqa: BLE001 - se muestra SOLO en esta ventana
+                        info(_c("31", f"KeePass: {e}"))
+                        targets = [p for p in targets if p.auth != "keepass"]
+                    finally:
+                        master = None
                 else:
                     targets = [p for p in targets if p.auth != "keepass"]
             for p in targets:
-                user = pwd = None
                 try:
                     if p.auth == "keepass":
-                        user, pwd = keepass_read(self.kp, master or "", p.entry or "")
-                    p.connect(user, pwd)
+                        p.connect(*creds[p.entry or ""])
+                    else:
+                        p.connect()
                     info(_c("32", f"[{p.name}] conectado a {p.server}/{p.database or '(default)'}"))
                 except Exception as e:  # noqa: BLE001 - se muestra SOLO en esta ventana
                     p.conn = None
                     info(_c("31", f"[{p.name}] no se pudo conectar: {_clean_error(e)}"))
-                finally:
-                    user = pwd = None  # best effort: Python no permite borrar strings de memoria
         finally:
             master = None
+            creds.clear()  # best effort: Python no permite borrar strings de memoria
 
     # -- requests ----------------------------------------------------------
 
@@ -503,28 +515,47 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Broker de conexiones SQL Server para sqlmcp.")
     ap.add_argument("-c", "--config", type=Path, default=DEFAULT_CONFIG, help=f"default: {DEFAULT_CONFIG}")
     ap.add_argument(
-        "--insecure-keepass",
+        "--insecure",
         action="store_true",
-        help="omite la verificación de firma/permisos de keepassxc-cli (solo para pruebas)",
+        help="pide la master password aunque la instalación no sea segura (solo para pruebas)",
     )
+    ap.add_argument("--check", action="store_true", help="solo verifica la instalación y sale (0 = segura)")
     args = ap.parse_args()
-    os.system("")  # habilita colores ANSI en la consola de Windows
-    if not args.config.exists():
-        sys.exit(f"No existe la config: {args.config}\nCopia broker.example.toml como broker.toml y ajústala.")
-    with args.config.open("rb") as f:
+    _enable_ansi()
+    config = args.config.resolve()
+    if not config.exists():
+        sys.exit(f"No existe la config: {config}\nCopia broker.example.toml como broker.toml y ajústala.")
+    with config.open("rb") as f:
         cfg = tomllib.load(f)
     broker = Broker(cfg)
-    broker.insecure_keepass = args.insecure_keepass
-    print(_c("1", "sqlmcp-broker") + _c("90", f"  · config: {args.config}"))
+    broker.insecure = args.insecure
+    broker.config_path = config
+    print(_c("1", "sqlmcp-broker") + _c("90", f"  · config: {config}"))
+    if args.check:
+        broker.report_installation()
+        sys.exit(0 if broker.secure else 1)
     if _is_admin():
         info(_c("32", "Corriendo ELEVADO: un proceso sin elevar (Claude) no puede leer la memoria de este."))
     else:
-        info(_c("33", "Corriendo SIN elevar: otro proceso tuyo podría leer la memoria de este. Recomendado: PowerShell como admin."))
+        info(_c("33", "Corriendo SIN elevar: otro proceso tuyo podría leer la memoria de este."))
+    broker.report_installation()
     broker.connect_all()
     try:
         broker.serve()
     except KeyboardInterrupt:
         info("Ctrl+C")
+
+
+def _enable_ansi() -> None:
+    """Colores ANSI vía API (no os.system(""), que ejecutaría %COMSPEC%, una variable editable sin elevar)."""
+    try:
+        k32 = ctypes.windll.kernel32
+        h = k32.GetStdHandle(-11)
+        mode = ctypes.c_uint32()
+        if k32.GetConsoleMode(h, ctypes.byref(mode)):
+            k32.SetConsoleMode(h, mode.value | 0x0004)  # ENABLE_VIRTUAL_TERMINAL_PROCESSING
+    except OSError:
+        pass
 
 
 if __name__ == "__main__":

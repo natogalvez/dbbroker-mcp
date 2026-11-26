@@ -5,6 +5,7 @@ description = "MCP para SQL Server donde las credenciales nunca llegan a la IA (
 requires-python = ">=3.11"
 dependencies = [
     "mcp>=2.3,<3",
+    "pykeepass>=4.1",
     "pyodbc>=5.1",
 ]
 
@@ -18,3 +19,13 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["sqlmcp"]
+
+# Lo único que instala install-broker.ps1 en Program Files (el broker no usa el SDK de MCP).
+[dependency-groups]
+broker = [
+    "pykeepass>=4.1",
+    "pyodbc>=5.1",
+]
+dev = [
+    "pytest>=9.2.0",
+]
