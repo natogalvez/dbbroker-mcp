@@ -198,6 +198,31 @@ son editables sin elevar. Revísalos antes de esa primera vez.
 keyloggers. En Python los strings no se pueden sobrescribir en memoria: "descartar las credenciales"
 significa soltar las referencias.
 
+## Reglas para Claude Code (`.claude/settings.json`)
+
+El repo trae reglas que Claude Code aplica cuando trabajas **dentro de este repo**:
+
+| Reglas | Para qué |
+|---|---|
+| `Read(./broker/config/broker.toml)`, `conexiones.toml`, `broker/vault/**` | Claude no lee la config, la plantilla de importación ni la bóveda insegura. |
+| `Edit/Write(./broker/**)` | Claude no modifica el broker: código, dependencias, config. |
+| `Edit/Write(./.claude/**)` | Claude no puede quitarse estas reglas editando el archivo. |
+| `Bash/PowerShell(*start-broker*)` | Claude no lanza el broker: sus preguntas llegarían a la ventana de Claude. |
+
+Para cambiar el broker con ayuda de Claude, tienes que quitar las reglas a mano y volver a ponerlas después.
+
+**Límites:**
+- **Read, Edit y Write son firmes**: Claude Code las aplica a sus herramientas de archivos (Read, Edit,
+  Write, Grep, Glob), aunque a Claude lo engañen con *prompt injection*.
+- **Bash y PowerShell se basan en el texto del comando.** Bloquean cualquier comando que *mencione*
+  `start-broker`, incluso uno legítimo, y un comando escrito para no contenerlo pasa. Por eso no hay reglas
+  de Bash para `broker.toml`: estorbaban más de lo que protegían.
+- Solo aplican **en este repo** y solo las respeta **Claude Code**. Otros agentes las ignoran. Lo que
+  protege de verdad es la bóveda **segura**, que es del sistema operativo y no depende de ningún agente.
+- **Para que nadie las pueda quitar**, cópialas a un `managed-settings.json` de administrador, que tiene
+  prioridad sobre todo lo demás (en Windows, `C:\Program Files\ClaudeCode\`; confirma la ruta en la
+  documentación de Claude Code).
+
 ## Desarrollo
 
 ```powershell

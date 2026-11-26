@@ -2,8 +2,16 @@
   "permissions": {
     "deny": [
       "Read(./broker/config/broker.toml)",
-      "Edit(./broker/config/broker.toml)",
-      "Write(./broker/config/broker.toml)"
+      "Read(./broker/config/conexiones.toml)",
+      "Read(./broker/vault/**)",
+
+      "Edit(./broker/**)",
+      "Write(./broker/**)",
+      "Edit(./.claude/**)",
+      "Write(./.claude/**)",
+
+      "Bash(*start-broker*)",
+      "PowerShell(*start-broker*)"
     ]
   }
 }
