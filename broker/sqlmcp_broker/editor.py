@@ -8,14 +8,21 @@ ni mandarle teclas. Al cerrarla se vacía el portapapeles, por si pegaste un con
 from __future__ import annotations
 
 import ctypes
+import json
+import re
 import time
+import tomllib
 import winreg
 
 from . import vault
 
+# "clave = valor" con el valor entre comillas, número o booleano: es TOML, no un connection string
+_ASSIGNMENT = re.compile(r"""^[A-Za-z_]+\s*=\s*(['"]|\d|true\b|false\b)""", re.IGNORECASE)
+
 TEMPLATE = """\
 # Pega aquí un connection string (ODBC o ADO.NET) y pon el nombre de la conexión arriba,
-# o llena una o más conexiones con este formato (las líneas con # se ignoran):
+# o llena una o más conexiones con este formato (las líneas con # se ignoran).
+# Para UNA conexión puedes omitir el [connections.x]: usa el nombre de arriba.
 #
 # [connections.dev]
 # server = 'srv\\INSTANCIA'
@@ -40,8 +47,21 @@ def parse_editor_text(text: str, name: str) -> list[vault.ConnSpec]:
         return vault.parse_import(body)
     name = name.strip()
     if not name:
-        raise ValueError("escribe el nombre de la conexión (arriba) para el connection string pegado")
-    spec = vault.parse_connection_string(name, " ".join(body.split("\n")))
+        raise ValueError("escribe el nombre de la conexión (arriba)")
+    if _ASSIGNMENT.match(body):
+        # campos sueltos sin encabezado (server = '...', connection_string = '...'): usan el nombre de arriba.
+        # "Server=1.2.3.4,1433;..." también empieza así, pero no es TOML válido: sigue como connection string.
+        wrapped = f"[connections.{json.dumps(name)}]\n{body}"
+        try:
+            tomllib.loads(wrapped)
+        except tomllib.TOMLDecodeError:
+            pass
+        else:
+            return vault.parse_import(wrapped)
+    cs = " ".join(body.split("\n")).strip()
+    if len(cs) >= 2 and cs[0] == cs[-1] and cs[0] in "'\"":
+        cs = cs[1:-1]  # connection string pegado con comillas
+    spec = vault.parse_connection_string(name, cs)
     spec.validate()
     return [spec]
 
@@ -80,7 +100,7 @@ def edit_connections(title: str = "sqlmcp · nueva conexión", _autofill: tuple[
 
     top = tk.Frame(root, padx=10, pady=8)
     top.pack(fill="x")
-    tk.Label(top, text="Nombre de la conexión (si pegas solo un connection string):").pack(side="left")
+    tk.Label(top, text="Nombre de la conexión (si no usas [connections.x]):").pack(side="left")
     name_var = tk.StringVar(value="dev")
     tk.Entry(top, textvariable=name_var, width=20, font=mono).pack(side="left", padx=8)
 

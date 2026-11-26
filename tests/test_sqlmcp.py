@@ -265,6 +265,15 @@ def test_editor_connection_string_suelto_y_toml():
         editor.parse_editor_text(editor.TEMPLATE, "dev")
     with pytest.raises(ValueError, match="nombre de la conexión"):
         editor.parse_editor_text("Server=h;UID=u;PWD=p", "  ")
+    # sin [connections.x]: toma el nombre de arriba
+    cs = "Server=127.0.0.1,14333;Database=Pruebas;User Id=u;Password=p;TrustServerCertificate=True"
+    for texto in (f"connection_string = '{cs}'", f"'{cs}'", cs, "server = 'h'\nport = 1500\nuser = 'u'\npassword = 'p'"):
+        [s] = editor.parse_editor_text(editor.TEMPLATE + texto, "dev")
+        assert s.name == "dev" and s.user == "u" and s.password == "p"
+    [s] = editor.parse_editor_text(f"connection_string = '{cs}'", "dev")
+    assert (s.server, s.port, s.database, s.trust_server_certificate) == ("127.0.0.1", 14333, "Pruebas", True)
+    [s] = editor.parse_editor_text("Server=1.2.3.4,1433;UID=u;PWD=p", "x")  # empieza con dígito pero no es TOML
+    assert (s.server, s.port) == ("1.2.3.4", 1433)
 
 
 def test_registro_de_bovedas(tmp_path, monkeypatch):
