@@ -84,8 +84,10 @@ KeePassXC puede abrirla: *Abrir base de datos* → sin contraseña → key file.
 ### 2. Registrar el MCP en Claude
 
 ```powershell
-claude mcp add --scope user sqlserver -- uv run --directory C:\Projects\SQLMCP-own sqlmcp-server
+claude mcp add --scope user sqlserver '--' uv run --directory C:\Projects\SQLMCP-own sqlmcp-server
 ```
+En PowerShell el `--` va **entre comillas**. Sin ellas, PowerShell se lo come y `claude` cree que
+`--directory` es una opción suya (`error: unknown option '--directory'`).
 
 ## Uso diario
 
