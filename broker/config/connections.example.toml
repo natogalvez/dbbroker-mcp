@@ -1,0 +1,24 @@
+# Template for:  broker\start-broker.ps1 -NewVault -Secure -From <this file>
+# The broker imports it into the vault and then OVERWRITES AND DELETES it.
+#
+# Better yet: don't use a file. Without -From, -NewVault opens its own editor window and the data
+# never touches the disk. If you do use a file, create it outside synced folders (OneDrive…) and keep in
+# mind that some editors (Windows 11 Notepad, VS Code) keep copies of the content in a cache inside your
+# profile.
+
+# Form 1: field by field
+[connections.dev]
+type = "sqlserver"                 # the only one supported for now
+server = 'localhost\SQLEXPRESS'    # or 'host'
+# port = 1433                      # optional
+database = 'MyDatabase'            # optional
+user = 'username'
+password = 'password'
+# auth = "windows"                 # Windows authentication: no user/password
+encrypt = true
+trust_server_certificate = true    # if the certificate is self-signed
+# options = 'ApplicationIntent=ReadOnly;MultiSubnetFailover=Yes'
+
+# Form 2: full connection string (ODBC or ADO.NET)
+# [connections.prod]
+# connection_string = 'Server=sql-prod;Database=ERP;User Id=reader;Password=...;TrustServerCertificate=True'

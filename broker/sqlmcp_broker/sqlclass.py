@@ -1,8 +1,8 @@
-"""Clasificación conservadora de T-SQL: ¿esto podría escribir?
+"""Conservative T-SQL classification: could this write?
 
-Ante la duda, se considera escritura (solo cuesta una confirmación).
-Además, el broker ejecuta las lecturas dentro de una transacción que SIEMPRE
-se revierte, así que un falso negativo aquí no persiste cambios transaccionales.
+When in doubt, it counts as a write (that only costs a confirmation).
+Besides, the broker runs reads inside a transaction that is ALWAYS
+rolled back, so a false negative here doesn't persist transactional changes.
 """
 
 from __future__ import annotations
@@ -18,16 +18,16 @@ WRITE_KEYWORDS = frozenset(
     """.split()
 )
 
-# Palabras con las que puede empezar un batch de solo lectura.
+# Words a read-only batch may start with.
 READ_STARTERS = frozenset({"SELECT", "WITH", "DECLARE", "SET", "PRINT", "IF", "BEGIN"})
 
 _WORD = re.compile(r"[A-Za-z_@#][A-Za-z0-9_@#$]*")
 
 
 def _strip(sql: str) -> str:
-    """Quita comentarios, literales de texto e identificadores [..] / "..".
-    Así una columna llamada [Delete] o el texto 'drop' no disparan falsos positivos,
-    y un comentario no puede esconder nada."""
+    """Removes comments, string literals and [..] / ".." identifiers.
+    That way a column named [Delete] or the text 'drop' don't trigger false positives,
+    and a comment can't hide anything."""
     out: list[str] = []
     i, n = 0, len(sql)
     while i < n:
@@ -51,7 +51,7 @@ def _strip(sql: str) -> str:
             i += 1
             while i < n:
                 if sql[i] == close:
-                    if i + 1 < n and sql[i + 1] == close:  # escapado: '' o ]] o ""
+                    if i + 1 < n and sql[i + 1] == close:  # escaped: '' or ]] or ""
                         i += 2
                         continue
                     i += 1
@@ -65,7 +65,7 @@ def _strip(sql: str) -> str:
 
 
 def write_reasons(sql: str) -> list[str]:
-    """Lista vacía = lectura. Si no, los motivos por los que se trata como escritura."""
+    """Empty list = read. Otherwise, the reasons it is treated as a write."""
     words = [w.upper() for w in _WORD.findall(_strip(sql))]
     if not words:
         return []
@@ -73,6 +73,6 @@ def write_reasons(sql: str) -> list[str]:
     procs = sorted({w for w in words if w.startswith(("SP_", "XP_"))})
     reasons += procs
     if not reasons and words[0] not in READ_STARTERS:
-        # p.ej. un batch que empieza con el nombre de un procedimiento lo ejecuta.
-        reasons.append(f"empieza con '{words[0]}'")
+        # e.g. a batch that starts with a procedure name executes it.
+        reasons.append(f"starts with '{words[0]}'")
     return reasons

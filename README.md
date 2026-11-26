@@ -1,230 +1,235 @@
-# sqlmcp: MCP para SQL Server sin credenciales a la vista
+# sqlmcp: a SQL Server MCP that keeps credentials out of sight
 
 ```
-[ventana del broker: elevada, -NoProfile]       [tu ventana]
+[broker window: elevated, -NoProfile]           [your window]
 sqlmcp-broker ◄──── 127.0.0.1 + HMAC ────► sqlmcp-server (MCP) ◄── stdio ──► Claude
- │ bóveda (.kdbx + key file) → servidor, usuario, clave
- │ conecta a SQL Server y descarta las credenciales
- └ aprueba escrituras en esta ventana
+ │ vault (.kdbx + key file) → server, user, password
+ │ connects to SQL Server and discards the credentials
+ └ approves writes in this window
 ```
 
-- **El broker** lo abres **tú** antes de abrir Claude, y es el único proceso que ve las credenciales.
-  Abre la bóveda, se conecta y se queda conectado.
-- **La bóveda** es un `.kdbx` (formato KeePass) que se abre con un **key file**, sin contraseña que
-  escribir. Cada entrada es una conexión.
-- **El MCP** no tiene secretos: solo le reenvía queries al broker.
-- **El broker nunca revela las credenciales.** El protocolo no tiene ninguna operación que las devuelva,
-  ni el servidor ni nada de la bóveda. Claude solo ve el nombre de cada conexión y su base de datos.
-- **Lecturas:** corren dentro de una transacción que **siempre** se revierte.
-- **Escrituras:** se aprueban en la ventana del broker.
+- **You** open the broker before opening Claude. It is the only process that ever sees the credentials:
+  it opens the vault, connects, and stays connected.
+- **The vault** is a `.kdbx` file (KeePass format) unlocked with a **key file**, so there is no password to
+  type. Each entry is one connection.
+- **The MCP** holds no secrets: it only forwards queries to the broker.
+- **The broker never reveals the credentials.** The protocol has no operation that returns them, not the
+  server and nothing else from the vault. Claude only sees each connection's name and database.
+- **Reads** run inside a transaction that is **always** rolled back.
+- **Writes** are approved in the broker window.
 
-## Estructura
+## Layout
 
 ```
 SQLMCP-own/
-├─ sqlmcp/server.py              el MCP (lo que usa Claude)
-└─ broker/                       TODO lo del broker vive aquí adentro
-   ├─ sqlmcp_broker/             código
+├─ sqlmcp/server.py              the MCP (what Claude uses)
+└─ broker/                       EVERYTHING broker-related lives in here
+   ├─ sqlmcp_broker/             code
    ├─ config/
-   │   ├─ broker.example.toml    comportamiento (opcional): write_policy, max_rows…
-   │   └─ conexiones.example.toml  plantilla para importar conexiones con -From
-   ├─ start-broker.ps1           lo abres tú: arranca el broker o crea la bóveda
-   ├─ install-protected.ps1      modo protegido (opcional)
-   ├─ vault/                     bóveda INSEGURA, si la usas (en .gitignore)
-   ├─ .python/ .venv/ .uv-cache/ se crean solos la primera vez (en .gitignore)
-   └─ pyproject.toml, uv.lock    dependencias del broker (pykeepass, pyodbc), con hashes
+   │   ├─ broker.example.toml    behavior (optional): write_policy, max_rows…
+   │   └─ connections.example.toml  template for importing connections with -From
+   ├─ start-broker.ps1           you run it: starts the broker or creates the vault
+   ├─ install-protected.ps1      protected mode (optional)
+   ├─ vault/                     INSECURE vault, if you use one (gitignored)
+   ├─ .python/ .venv/ .uv-cache/ created on first run (gitignored)
+   └─ pyproject.toml, uv.lock    broker dependencies (pykeepass, pyodbc), with hashes
 ```
 
-## Instalación
+## Setup
 
-Necesitas [uv](https://docs.astral.sh/uv/) y el **ODBC Driver 18 for SQL Server**.
+You need [uv](https://docs.astral.sh/uv/) and the **ODBC Driver 18 for SQL Server**.
 
-### 1. Crear la bóveda
+### 1. Create the vault
 
 ```powershell
-C:\Projects\SQLMCP-own\broker\start-broker.ps1 -NewVault              # segura (default): pide UAC
-C:\Projects\SQLMCP-own\broker\start-broker.ps1 -NewVault -Insecure    # insegura: sin elevar
+C:\Projects\SQLMCP-own\broker\start-broker.ps1 -NewVault              # secure (default): UAC prompt
+C:\Projects\SQLMCP-own\broker\start-broker.ps1 -NewVault -Insecure    # insecure: not elevated
 ```
 
-Si te lo saltas no pasa nada: la primera vez que arranques el broker sin bóveda, te ofrece crearla ahí
-mismo y después arranca.
+You can skip this step: the first time you start the broker without a vault, it offers to create one
+right there and then starts.
 
-Se abre una **ventana de edición del broker**, que funciona como un Notepad. Ahí puedes:
-- **pegar un connection string** tal cual (ODBC o ADO.NET) y ponerle nombre (`dev`, `prod`…); o
-- llenar una o más conexiones con la plantilla (servidor, puerto, base, usuario, clave…).
+A **broker editor window** opens. It works like Notepad. In it you can:
+- **paste a connection string** as is (ODBC or ADO.NET) and give it a name (`dev`, `prod`…); or
+- fill in one or more connections using the template (server, port, database, user, password…).
 
-Presionas **Guardar** (o Ctrl+S) y listo. Lo que escribes **va de la ventana a la bóveda sin pasar por
-el disco**: no hay archivo que borrar, y no queda en ninguna caché, como sí pasa con el Notepad de
-Windows 11. La ventana corre elevada, así que un programa sin elevar no puede leer su contenido. Al
-cerrarla, **el portapapeles se vacía**. Si tienes activado el historial del portapapeles (Win+V), el
-broker te avisa para que lo borres a mano.
+Press **Save** (or Ctrl+S) and you're done. What you type **goes from the window into the vault without
+touching the disk**: there is no file to delete, and nothing is left in a cache the way the Windows 11
+Notepad does. The window runs elevated, so a non-elevated program can't read its contents. When it
+closes, **the clipboard is cleared**. If clipboard history (Win+V) is on, the broker reminds you to clear
+it by hand.
 
-Para agregar más conexiones después, corre el mismo comando. Si prefieres no usar la ventana,
-`-Console` pregunta los datos en la consola, con la clave oculta.
+To add more connections later, run the same command. A connection with an existing name replaces the old
+one after asking. If you'd rather not use the window, `-Console` asks for the data in the console, with
+the password hidden.
 
-| | Segura (default) | `-Insecure` |
+| | Secure (default) | `-Insecure` |
 |---|---|---|
-| Dónde | `C:\ProgramData\sqlmcp-vault\` | `broker\vault\` |
-| Quién puede leer la bóveda y el key file | solo SYSTEM y Administradores | cualquier proceso de tu usuario |
-| ¿Claude podría leerla? | **No** (corre sin elevar) | Sí, si se lo propone |
-| El broker corre | elevado (UAC) | sin elevar: elevar no aporta si la bóveda ya es legible |
+| Where | `C:\ProgramData\sqlmcp-vault\` | `broker\vault\` |
+| Who can read the vault and key file | only SYSTEM and Administrators | any process running as you |
+| Could Claude read it? | **No** (it runs non-elevated) | Yes, if it tried |
+| The broker runs | elevated (UAC) | non-elevated: elevating adds nothing if the vault is already readable |
 
-**Importar desde un archivo** (opcional): copia `broker\config\conexiones.example.toml`, llénalo y corre
+**Importing from a file** (optional): copy `broker\config\connections.example.toml`, fill it in, and run
 ```powershell
-C:\Projects\SQLMCP-own\broker\start-broker.ps1 -NewVault -From C:\ruta\conexiones.toml
+C:\Projects\SQLMCP-own\broker\start-broker.ps1 -NewVault -From C:\path\connections.toml
 ```
-El broker lo importa y después **lo sobrescribe con ceros y lo borra**. Mientras el archivo existe,
-cualquier proceso de tu usuario lo puede leer. Además, algunos editores, como el Notepad de Windows 11
-o VS Code, guardan copias en su caché dentro de tu perfil. Por eso la ventana del broker es la forma
-recomendada.
+The broker imports it and then **overwrites it with zeros and deletes it**. While the file exists, any
+process running as you can read it. Also, some editors, like the Windows 11 Notepad or VS Code, keep
+copies in a cache inside your profile. That's why the broker window is the recommended way.
 
-**Respaldo:** si pierdes el key file (`.keyx`), pierdes la bóveda, aunque basta con crearla de nuevo.
-KeePassXC puede abrirla: *Abrir base de datos* → sin contraseña → key file.
+**Backup:** if you lose the key file (`.keyx`), you lose the vault, though you can just create it again.
+KeePassXC can open it: *Open database* → no password → key file.
 
-### 2. Registrar el MCP en Claude
+### 2. Register the MCP with Claude
 
 ```powershell
 claude mcp add --scope user sqlserver '--' uv run --directory C:\Projects\SQLMCP-own sqlmcp-server
 ```
-En PowerShell el `--` va **entre comillas**. Sin ellas, PowerShell se lo come y `claude` cree que
-`--directory` es una opción suya (`error: unknown option '--directory'`).
+In PowerShell, the `--` must be **quoted**. Otherwise PowerShell swallows it and `claude` treats
+`--directory` as one of its own options (`error: unknown option '--directory'`).
 
-## Uso diario
+## Daily use
 
 ```powershell
-C:\Projects\SQLMCP-own\broker\start-broker.ps1     # abre la ventana del broker
-claude                                             # en tu ventana de siempre, cuando diga "Escuchando"
+C:\Projects\SQLMCP-own\broker\start-broker.ps1     # opens the broker window
+claude                                             # in your usual window, once it says "Listening"
 ```
 
-- Sin opciones usa la bóveda segura si existe (pide UAC), y si no, la insegura (sin elevar).
-  Para forzar una: `-Secure` o `-Insecure`.
-- Por defecto conecta **todas** las conexiones de la bóveda. Para algunas: `-Connection dev` o
-  `-Connection dev,prod`. Claude elige entre las conectadas por nombre.
-- Varias bóvedas: `-NewVault -Vault clientes`, y después `start-broker.ps1 -Vault clientes`.
-- **`start-broker.ps1 -ListVaults`** muestra qué bóvedas hay: nombre, segura o insegura, conexiones y si
-  siguen existiendo. Lee el registro `broker\config\vaults.json`, que el broker actualiza al crear o
-  modificar una bóveda (solo nombres, sin secretos), y lo compara con lo que hay en disco. **A propósito
-  no muestra ni guarda rutas.** Las seguras solo se pueden verificar elevado, porque sin elevar no se
-  puede ver dentro de su carpeta.
+- With no options it uses the secure vault if there is one (UAC prompt), otherwise the insecure one
+  (non-elevated). To force one: `-Secure` or `-Insecure`.
+- By default it connects **all** connections in the vault. For only some: `-Connection dev` or
+  `-Connection dev,prod`. Claude picks among the connected ones by name.
+- Several vaults: `-NewVault -Vault clients`, then `start-broker.ps1 -Vault clients`. Without `-Vault`
+  the vault is called `sqlmcp`.
+- **`start-broker.ps1 -ListVaults`** shows which vaults exist: name, secure or insecure, connections, and
+  whether they still exist. It reads the registry `broker\config\vaults.json`, which the broker updates
+  whenever it creates or changes a vault (names only, no secrets), and checks it against what's on disk.
+  **On purpose, it neither shows nor stores paths.** Secure vaults can only be verified when elevated,
+  because a non-elevated process can't look inside their folder.
 
-La primera vez, `start-broker.ps1` descarga Python y las dependencias **dentro de `broker\`**, verificadas
-con los hashes de `uv.lock`. **Claude no debe ejecutar este script**: todo se escribe en la ventana del
-broker, nunca en la de Claude.
+The first time, `start-broker.ps1` downloads Python and the dependencies **into `broker\`**, verified
+against the hashes in `uv.lock`. **Claude must not run this script**: everything is typed into the broker
+window, never into Claude's.
 
-### Teclas en la ventana del broker
+### Keys in the broker window
 
-| Tecla | Acción |
+| Key | Action |
 |---|---|
-| `t` | **Auto-aprobar escrituras** durante 30 min |
-| `c` | Auto-aprobar escrituras toda la sesión |
-| `r` | Revocar la auto-aprobación |
-| `k` | Reconectar las conexiones caídas (vuelve a leer la bóveda) |
-| `l` | Estado de las conexiones |
-| `q` | Salir |
+| `t` | **Auto-approve writes** for 30 min |
+| `s` | Auto-approve writes for the whole session |
+| `r` | Revoke auto-approval |
+| `c` | Reconnect dropped connections (re-reads the vault) |
+| `l` | Connection status |
+| `q` | Quit |
 
-Cuando llega una escritura, el broker la muestra completa y pregunta
-`[s] Sí  [n] No  [t] Sí + 30 min  [c] Sí + toda la sesión`. Si no respondes en `confirm_timeout`, se rechaza.
-La auto-aprobación **solo** se activa desde el teclado del broker. Por diseño, Claude no puede activarla.
+When a write arrives, the broker shows it in full and asks
+`[y] Yes  [n] No  [t] Yes + 30 min  [s] Yes + whole session`. If you don't answer within
+`confirm_timeout`, it is rejected. Auto-approval can **only** be turned on from the broker's keyboard. By
+design, Claude can't turn it on.
 
-### Config del broker (opcional)
+### Broker config (optional)
 
-`broker\config\broker.toml` (copia de `broker.example.toml`) ajusta el comportamiento, no las conexiones:
-- `write_policy` por conexión: `confirm` (default), `trust` (aprueba siempre) o `deny` (solo lectura);
-- `max_rows`, `query_timeout`, la conexión por defecto;
-- una **bóveda propia**, como un grupo exportado con KeeShare desde tu KeePassXC, en vez de la que crea `-NewVault`.
+`broker\config\broker.toml` (a copy of `broker.example.toml`) tunes behavior, not connections:
+- `write_policy` per connection: `confirm` (default), `trust` (always approve), or `deny` (read-only);
+- `driver`, `max_rows`, `query_timeout`, the default connection;
+- a **vault of your own**, such as a group exported with KeeShare from your KeePassXC, instead of the one
+  `-NewVault` creates.
 
-## Modo normal y modo protegido
+## Normal mode and protected mode
 
-Hay dos cosas que proteger: **la bóveda** (dónde están las claves) y **el código del broker** (lo que las lee).
+There are two things to protect: **the vault** (where the passwords are) and **the broker code** (what
+reads them).
 
-| | Código en el repo (normal) | Código en Program Files (protegido) |
+| | Code in the repo (normal) | Code in Program Files (protected) |
 |---|---|---|
-| Instalación | ninguna | `install-protected.ps1` como admin |
-| El broker nunca revela las credenciales | ✅ | ✅ |
-| Nadie sin elevar puede **modificar** el broker para que sí las revele | ❌ | ✅ |
+| Setup | none | `install-protected.ps1` as admin |
+| The broker never reveals credentials | ✅ | ✅ |
+| No non-elevated process can **modify** the broker so that it does | ❌ | ✅ |
 
-Con una bóveda **segura**, Claude no puede leer las claves directamente. Pero si el código está en modo
-normal, un agente podría modificar el broker para que, al correr elevado, las copie a otro lado.
-**Bóveda segura + código protegido** cierra las dos vías. Al arrancar, el broker dice en qué situación está.
+With a **secure** vault, Claude can't read the passwords directly. But in normal mode, an agent could
+modify the broker so that, when it runs elevated, it copies them somewhere else. **Secure vault +
+protected code** closes both paths. On startup, the broker tells you which situation you're in.
 
-### Por qué el modo protegido necesita Program Files
+### Why protected mode needs Program Files
 
-Proteger una carpeta no basta: también hay que proteger **todas las carpetas de arriba**. Si tú eres
-dueño de la carpeta padre, como pasa con `C:\Users\tu`, `C:\Projects` o el repo, Windows te deja renombrar
-o borrar lo que tenga adentro, sin importar sus permisos. Un programa con tu usuario podría reemplazar el
-broker justo después de que se verificó. `Program Files` es la única ubicación que viene protegida de
-arriba abajo por defecto. La bóveda segura no tiene este problema porque `C:\ProgramData` no es tuya.
+Protecting a folder isn't enough: **every folder above it** has to be protected too. If you own the parent
+folder, as with `C:\Users\you`, `C:\Projects`, or the repo, Windows lets you rename or delete what's inside,
+whatever its permissions. A program running as you could swap the broker right after it was verified.
+`Program Files` is the only location that comes protected top to bottom by default. The secure vault
+doesn't have this problem because `C:\ProgramData` isn't yours.
 
-### Activar el modo protegido
+### Enabling protected mode
 
 ```powershell
-# PowerShell COMO ADMINISTRADOR
+# PowerShell AS ADMINISTRATOR
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\Projects\SQLMCP-own\broker\install-protected.ps1
 ```
 
-**Qué instala.** Todo va dentro de `C:\Program Files\sqlmcp-broker`:
-- la carpeta `broker\` del **último commit** (`git archive`), no de los archivos sueltos;
-- la config, que te muestra antes de copiarla;
-- `bin\uv.exe`, una copia de tu uv;
-- `.python\` y `.venv\`, verificados con los hashes de `uv.lock`;
-- un acceso directo **sqlmcp broker** en el menú Inicio.
+**What it installs.** Everything goes into `C:\Program Files\sqlmcp-broker`:
+- the `broker\` folder from the **last commit** (`git archive`), not from loose files;
+- the config, which it shows you before copying;
+- `bin\uv.exe`, a copy of your uv;
+- `.python\` and `.venv\`, verified against the hashes in `uv.lock`;
+- a **sqlmcp broker** shortcut in the Start menu.
 
-**Qué no hace:** no crea servicios, tareas programadas ni arranque automático, y no toca el registro ni
-el PATH. El broker solo existe mientras tienes su ventana abierta y solo escucha en `127.0.0.1`.
+**What it doesn't do:** it creates no services, scheduled tasks, or autostart, and it doesn't touch the
+registry or PATH. The broker exists only while its window is open, and it only listens on `127.0.0.1`.
 
-**Actualizar o desinstalar:** usa la copia **instalada** del instalador, porque la del repo es editable
-sin elevar.
+**Updating or uninstalling:** use the **installed** copy of the installer, because the repo copy can be
+edited without elevation.
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\sqlmcp-broker\install-protected.ps1"              # código
-powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\sqlmcp-broker\install-protected.ps1" -ConfigOnly  # solo config
-powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\sqlmcp-broker\install-protected.ps1" -Uninstall   # desinstalar
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\sqlmcp-broker\install-protected.ps1"              # code
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\sqlmcp-broker\install-protected.ps1" -ConfigOnly  # config only
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\sqlmcp-broker\install-protected.ps1" -Uninstall   # uninstall
 ```
 
-**Confianza inicial:** la **primera** instalación usa el instalador del repo y tu `uv.exe`, y los dos
-son editables sin elevar. Revísalos antes de esa primera vez.
+**Initial trust:** the **first** install uses the repo's installer and your `uv.exe`, and both can be
+edited without elevation. Review them before that first run.
 
-## Protecciones aplicadas siempre
+## Protections that always apply
 
-| Riesgo | Mitigación |
+| Risk | Mitigation |
 |---|---|
-| Claude lee la memoria del broker | El broker corre **elevado**: un proceso sin elevar no puede abrir su memoria. |
-| Tu perfil de PowerShell corre en la ventana elevada | `start-broker.ps1` abre la ventana con `-NoProfile`. |
-| Variables de entorno de usuario (`PYTHONPATH`, `COMSPEC`, `PROGRAMDATA`, `UV_*`…) | Python corre con `-I`, el broker no usa `os.system`, las rutas del sistema salen de la API de Windows y el script limpia `UV_*`/`PYTHON*`. |
-| Paquetes alterados | `uv sync --frozen --no-build` instala solo lo de `uv.lock`, con sus hashes y sin compilar nada. |
-| La bóveda segura queda con permisos débiles | Al arrancar, el broker verifica que solo administradores puedan leerla; si no, no la abre. |
-| Claude habla directo con el broker | Puede, con la clave de `%LOCALAPPDATA%\sqlmcp\broker.json`. Tiene el mismo poder que el MCP y las mismas reglas de aprobación. |
+| Claude reads the broker's memory | The broker runs **elevated**: a non-elevated process can't open its memory. |
+| Your PowerShell profile runs in the elevated window | `start-broker.ps1` opens the window with `-NoProfile`. |
+| User environment variables (`PYTHONPATH`, `COMSPEC`, `PROGRAMDATA`, `UV_*`…) | Python runs with `-I`, the broker doesn't use `os.system`, system paths come from the Windows API, and the script clears `UV_*`/`PYTHON*`. |
+| Tampered packages | `uv sync --frozen --no-build` installs only what's in `uv.lock`, with its hashes and without building anything. |
+| The secure vault ends up with weak permissions | On startup, the broker checks that only administrators can read it; otherwise it won't open it. |
+| Claude talks to the broker directly | It can, with the key in `%LOCALAPPDATA%\sqlmcp\broker.json`. It gets the same power as the MCP and the same approval rules. |
 
-**No cubierto:** procesos que ya son administradores, como cualquier programa que apruebes con UAC, y
-keyloggers. En Python los strings no se pueden sobrescribir en memoria: "descartar las credenciales"
-significa soltar las referencias.
+**Not covered:** processes that are already administrators, such as any program you approve through UAC,
+and keyloggers. In Python, strings can't be overwritten in memory: "discarding the credentials" means
+dropping the references.
 
-## Reglas para Claude Code (`.claude/settings.json`)
+## Claude Code rules (`.claude/settings.json`)
 
-El repo trae reglas que Claude Code aplica cuando trabajas **dentro de este repo**:
+The repo ships rules that Claude Code enforces when you work **inside this repo**:
 
-| Reglas | Para qué |
+| Rules | Purpose |
 |---|---|
-| `Read(./broker/config/broker.toml)`, `conexiones.toml`, `broker/vault/**` | Claude no lee la config, la plantilla de importación ni la bóveda insegura. |
-| `Edit/Write(./broker/**)` | Claude no modifica el broker: código, dependencias, config. |
-| `Edit/Write(./.claude/**)` | Claude no puede quitarse estas reglas editando el archivo. |
-| `Bash/PowerShell(*start-broker*)` | Claude no lanza el broker: sus preguntas llegarían a la ventana de Claude. |
+| `Read(./broker/config/broker.toml)`, `connections.toml`, `broker/vault/**` | Claude doesn't read the config, the import template, or the insecure vault. |
+| `Edit/Write(./broker/**)` | Claude doesn't modify the broker: code, dependencies, config. |
+| `Edit/Write(./.claude/**)` | Claude can't remove these rules by editing the file. |
+| `Bash/PowerShell(*start-broker*)` | Claude doesn't launch the broker: its prompts would show up in Claude's window. |
 
-Para cambiar el broker con ayuda de Claude, tienes que quitar las reglas a mano y volver a ponerlas después.
+To change the broker with Claude's help, you have to remove the rules by hand and put them back afterwards.
 
-**Límites:**
-- **Read, Edit y Write son firmes**: Claude Code las aplica a sus herramientas de archivos (Read, Edit,
-  Write, Grep, Glob), aunque a Claude lo engañen con *prompt injection*.
-- **Bash y PowerShell se basan en el texto del comando.** Bloquean cualquier comando que *mencione*
-  `start-broker`, incluso uno legítimo, y un comando escrito para no contenerlo pasa. Por eso no hay reglas
-  de Bash para `broker.toml`: estorbaban más de lo que protegían.
-- Solo aplican **en este repo** y solo las respeta **Claude Code**. Otros agentes las ignoran. Lo que
-  protege de verdad es la bóveda **segura**, que es del sistema operativo y no depende de ningún agente.
-- **Para que nadie las pueda quitar**, cópialas a un `managed-settings.json` de administrador, que tiene
-  prioridad sobre todo lo demás (en Windows, `C:\Program Files\ClaudeCode\`; confirma la ruta en la
-  documentación de Claude Code).
+**Limits:**
+- **Read, Edit and Write rules are firm**: Claude Code applies them to its file tools (Read, Edit, Write,
+  Grep, Glob), even if Claude is tricked through *prompt injection*.
+- **Bash and PowerShell rules match the command text.** They block any command that *mentions*
+  `start-broker`, even a legitimate one, and a command written to avoid that text gets through. That's why
+  there are no Bash rules for `broker.toml`: they got in the way more than they protected.
+- They only apply **in this repo** and only **Claude Code** honors them. Other agents ignore them. What
+  really protects you is the **secure** vault, which is enforced by the operating system and doesn't
+  depend on any agent.
+- **So that nobody can remove them**, copy them into an administrator `managed-settings.json`, which
+  takes precedence over everything else (on Windows, `C:\Program Files\ClaudeCode\`; check the path in the
+  Claude Code documentation).
 
-## Desarrollo
+## Development
 
 ```powershell
-uv run pytest        # no necesita SQL Server; un test usa keepassxc-cli, si está, para comprobar la compatibilidad
+uv run pytest        # no SQL Server needed; one test uses keepassxc-cli, if present, to check compatibility
 ```

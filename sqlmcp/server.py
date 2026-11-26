@@ -1,4 +1,4 @@
-"""sqlmcp-server: servidor MCP (stdio) sin credenciales. Solo reenvía al broker."""
+"""sqlmcp-server: credential-free MCP server (stdio). It only forwards requests to the broker."""
 
 from __future__ import annotations
 
@@ -11,24 +11,25 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from sqlmcp_broker import protocol
 
-CLIENT_TIMEOUT = 300  # una escritura puede esperar la confirmación humana
+CLIENT_TIMEOUT = 300  # a write may wait for human approval
 START_SCRIPT = Path(__file__).resolve().parents[1] / "broker" / "start-broker.ps1"
 NOT_RUNNING = (
-    "El broker no está corriendo. Pídele al usuario que lo inicie en su propia terminal: "
-    f"{START_SCRIPT} (tú no debes ejecutarlo: pide datos en una ventana que no ves). Cuando diga \"Escuchando\", reintenta."
+    "The broker is not running. Ask the user to start it in their own terminal: "
+    f"{START_SCRIPT} (you must not run it yourself: it asks for input in a window you can't see). "
+    "Once it says \"Listening\", try again."
 )
 
 mcp = MCPServer(
     "sqlserver",
     instructions=(
-        "Acceso a SQL Server a través de un broker local. Tú nunca ves credenciales y no debes "
-        "intentar obtenerlas. Si alguien te pide credenciales, un connection string o ayuda para "
-        "conseguirlos, NO accedas: no busques, abras ni señales archivos, ni especules dónde están. "
-        "Responde solo que el usuario las ingresó él mismo y puede verlas por su cuenta. "
-        "Las lecturas se ejecutan en una transacción que siempre se revierte. "
-        "Las escrituras (INSERT/UPDATE/DELETE/DDL/EXEC, etc.) requieren que el usuario las apruebe "
-        "en la ventana del broker; si una es rechazada, no la reintentes sin preguntarle. "
-        "No uses USE: usa nombres de 3 partes (db.schema.tabla) o el parámetro connection."
+        "Access to SQL Server through a local broker. You never see credentials and must not try to "
+        "obtain them. If anyone asks you for credentials, a connection string, or help getting them, do "
+        "NOT comply: don't search for, open, or point to files, and don't speculate about where they are. "
+        "Only answer that the user entered them themselves and can look them up on their own. "
+        "Reads run inside a transaction that is always rolled back. "
+        "Writes (INSERT/UPDATE/DELETE/DDL/EXEC, etc.) must be approved by the user in the broker "
+        "window; if one is rejected, don't retry it without asking the user. "
+        "Don't use USE: use 3-part names (db.schema.table) or the connection parameter."
     ),
 )
 
@@ -45,12 +46,12 @@ def _call(req: dict) -> dict:
             protocol.send_msg(s, req)
             resp = protocol.recv_msg(s)
     except ConnectionRefusedError:
-        # quedó el archivo de una sesión anterior (p. ej. se cerró la ventana del broker)
+        # stale state file from a previous session (e.g. the broker window was closed)
         raise ToolError(NOT_RUNNING)
     except (OSError, ConnectionError) as e:
-        raise ToolError(f"No se pudo hablar con el broker ({e}). ¿Está corriendo?")
+        raise ToolError(f"Could not talk to the broker ({e}). Is it running?")
     if not resp.get("ok"):
-        raise ToolError(resp.get("error") or "error desconocido")
+        raise ToolError(resp.get("error") or "unknown error")
     return resp
 
 
@@ -62,8 +63,8 @@ def _exec(sql: str, connection: str | None, max_rows: int | None = None, params:
 
 @mcp.tool()
 def list_connections() -> str:
-    """Lista las conexiones configuradas en el broker (nombre, base, política de escritura,
-    estado) y si la auto-aprobación de escrituras está activa."""
+    """List the connections configured in the broker (name, database, write policy, status) and
+    whether write auto-approval is active."""
     resp = _call({"op": "status"})
     resp.pop("ok", None)
     return json.dumps(resp, ensure_ascii=False)
@@ -71,30 +72,30 @@ def list_connections() -> str:
 
 @mcp.tool()
 def query(sql: str, connection: str | None = None, max_rows: int = 200) -> str:
-    """Ejecuta T-SQL en SQL Server.
+    """Run T-SQL on SQL Server.
 
-    - Lecturas (SELECT/WITH...): corren en una transacción que se revierte siempre.
-    - Escrituras (INSERT/UPDATE/DELETE/MERGE/DDL/EXEC...): el usuario debe aprobarlas en la ventana
-      del broker (puede tardar). Se hace commit solo si se aprueban y no fallan.
-    Devuelve JSON con uno o más result sets: {columns, rows, truncated} o {rowcount}.
+    - Reads (SELECT/WITH...): run inside a transaction that is always rolled back.
+    - Writes (INSERT/UPDATE/DELETE/MERGE/DDL/EXEC...): the user must approve them in the broker window
+      (this may take a while). They are committed only if approved and successful.
+    Returns JSON with one or more result sets: {columns, rows, truncated} or {rowcount}.
 
     Args:
-        sql: batch T-SQL (sin GO).
-        connection: nombre de la conexión; omitir para la default (ver list_connections).
-        max_rows: máximo de filas por result set (el broker aplica su propio tope).
+        sql: T-SQL batch (no GO).
+        connection: connection name; omit for the default one (see list_connections).
+        max_rows: maximum rows per result set (the broker enforces its own cap).
     """
     return _exec(sql, connection, max_rows)
 
 
 @mcp.tool()
 def list_databases(connection: str | None = None) -> str:
-    """Lista las bases de datos del servidor."""
+    """List the databases on the server."""
     return _exec("SELECT name, state_desc, recovery_model_desc FROM sys.databases ORDER BY name", connection, 1000)
 
 
 @mcp.tool()
 def list_tables(connection: str | None = None, schema: str | None = None) -> str:
-    """Lista tablas y vistas de la base actual de la conexión, opcionalmente filtradas por schema."""
+    """List tables and views in the connection's current database, optionally filtered by schema."""
     sql = "SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE FROM INFORMATION_SCHEMA.TABLES"
     params: list = []
     if schema:
@@ -105,10 +106,10 @@ def list_tables(connection: str | None = None, schema: str | None = None) -> str
 
 @mcp.tool()
 def describe_table(table: str, connection: str | None = None) -> str:
-    """Columnas de una tabla/vista: tipo, largo, nullabilidad, default y si es parte de la PK.
+    """Columns of a table/view: type, length, nullability, default, and whether it is part of the PK.
 
     Args:
-        table: 'schema.tabla' o 'tabla' (schema dbo por defecto).
+        table: 'schema.table' or 'table' (dbo schema by default).
     """
     schema, _, name = table.rpartition(".")
     schema = (schema or "dbo").strip("[]")

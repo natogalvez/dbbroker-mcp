@@ -1,11 +1,11 @@
-"""Bóveda de conexiones: un .kdbx (KeePass) que se abre con un key file, sin contraseña que escribir.
+"""Connection vault: a .kdbx (KeePass) file unlocked with a key file, with no password to type.
 
-Cada entrada es una conexión: título = nombre de la conexión (dev, prod…), UserName/Password = credenciales
-y atributos propios con el resto (tipo, servidor, puerto, base, cifrado…).
+Each entry is one connection: title = connection name (dev, prod…), UserName/Password = credentials,
+and custom attributes for the rest (type, server, port, database, encryption…).
 
-Ubicaciones (-Secure / -Insecure):
-  secure   → C:\\ProgramData\\sqlmcp-vault  (solo SYSTEM y Administradores pueden LEER; Claude no)
-  insecure → broker\\vault                  (cualquier proceso de tu usuario puede leerla)
+Locations (-Secure / -Insecure):
+  secure   → C:\\ProgramData\\sqlmcp-vault  (only SYSTEM and Administrators can READ it; Claude can't)
+  insecure → broker\\vault                  (any process running as you can read it)
 """
 
 from __future__ import annotations
@@ -29,10 +29,10 @@ _ATTRS = ("type", "auth", "server", "port", "database", "encrypt", "trust_server
 
 
 def _common_appdata() -> Path:
-    """C:\\ProgramData vía API (no la variable de entorno, que el usuario puede redefinir)."""
+    """C:\\ProgramData via the API (not the environment variable, which the user can redefine)."""
     buf = ctypes.create_unicode_buffer(260)
     if ctypes.windll.shell32.SHGetFolderPathW(None, 0x23, None, 0, buf) != 0:  # CSIDL_COMMON_APPDATA
-        raise OSError("no se pudo obtener la carpeta ProgramData")
+        raise OSError("could not get the ProgramData folder")
     return Path(buf.value)
 
 
@@ -41,7 +41,7 @@ def vault_dir(mode: str) -> Path:
         return _common_appdata() / "sqlmcp-vault"
     if mode == "insecure":
         return BROKER_ROOT / "vault"
-    raise ValueError("modo de bóveda: secure | insecure")
+    raise ValueError("vault mode: secure | insecure")
 
 
 @dataclass
@@ -53,17 +53,17 @@ class VaultLocation:
     @classmethod
     def standard(cls, mode: str, name: str = "sqlmcp") -> VaultLocation:
         if not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
-            raise ValueError("el nombre de la bóveda solo puede tener letras, números, _ . -")
+            raise ValueError("the vault name may only contain letters, digits, _ . -")
         d = vault_dir(mode)
         return cls(d / f"{name}.kdbx", d / f"{name}.keyx", mode)
 
 
-# ---------------------------------------------------------------- conexiones
+# ---------------------------------------------------------------- connections
 
 
 @dataclass
 class ConnSpec:
-    """Una conexión. `user`/`password` son secretos; el resto no."""
+    """One connection. `user`/`password` are secret; the rest is not."""
 
     name: str
     type: str = "sqlserver"
@@ -73,29 +73,29 @@ class ConnSpec:
     database: str | None = None
     encrypt: bool = True
     trust_server_certificate: bool = False
-    options: str = ""  # opciones ODBC extra "Clave=valor;Clave2=valor2"
+    options: str = ""  # extra ODBC options "Key=value;Key2=value2"
     user: str = field(default="", repr=False)
     password: str = field(default="", repr=False)
 
     def validate(self) -> None:
         if not re.fullmatch(r"[A-Za-z0-9_.-]+", self.name):
-            raise ValueError(f"nombre de conexión inválido: '{self.name}' (letras, números, _ . -)")
+            raise ValueError(f"invalid connection name: '{self.name}' (letters, digits, _ . -)")
         if self.type not in SUPPORTED_TYPES:
-            raise ValueError(f"[{self.name}] type '{self.type}' no soportado (por ahora: {', '.join(SUPPORTED_TYPES)})")
+            raise ValueError(f"[{self.name}] type '{self.type}' not supported (for now: {', '.join(SUPPORTED_TYPES)})")
         if not self.server:
-            raise ValueError(f"[{self.name}] falta el servidor")
+            raise ValueError(f"[{self.name}] missing server")
         if self.auth == "sql" and not self.user:
-            raise ValueError(f"[{self.name}] falta el usuario")
+            raise ValueError(f"[{self.name}] missing user")
         if self.auth not in ("sql", "windows"):
-            raise ValueError(f"[{self.name}] auth debe ser sql | windows")
+            raise ValueError(f"[{self.name}] auth must be sql | windows")
 
 
 def _truthy(v: object) -> bool:
-    return str(v).strip().lower() in ("1", "true", "yes", "si", "sí", "s", "y", "mandatory", "strict", "sspi")
+    return str(v).strip().lower() in ("1", "true", "yes", "y", "mandatory", "strict", "sspi")
 
 
 def _split_conn_string(cs: str) -> list[tuple[str, str]]:
-    """Separa 'A=1;B={x;y};C="z"' respetando {} y comillas."""
+    """Splits 'A=1;B={x;y};C="z"' honoring {} and quotes."""
     out: list[tuple[str, str]] = []
     i, n = 0, len(cs)
     while i < n:
@@ -105,7 +105,7 @@ def _split_conn_string(cs: str) -> list[tuple[str, str]]:
             break
         j = cs.find("=", i)
         if j < 0:
-            raise ValueError(f"connection string inválido cerca de: {cs[i:i + 20]!r}")
+            raise ValueError(f"invalid connection string near: {cs[i:i + 20]!r}")
         key = cs[i:j].strip()
         i = j + 1
         while i < n and cs[i] in " \t":
@@ -116,7 +116,7 @@ def _split_conn_string(cs: str) -> list[tuple[str, str]]:
             buf = []
             while i < n:
                 if cs[i] == close:
-                    if i + 1 < n and cs[i + 1] == close:  # escapado: }} o "" o ''
+                    if i + 1 < n and cs[i + 1] == close:  # escaped: }} or "" or ''
                         buf.append(close)
                         i += 2
                         continue
@@ -144,7 +144,7 @@ _RENAME = {"application intent": "ApplicationIntent", "applicationintent": "Appl
 
 
 def parse_connection_string(name: str, cs: str) -> ConnSpec:
-    """Acepta formato ODBC (SERVER=…;UID=…) o ADO.NET (Data Source=…;User Id=…)."""
+    """Accepts ODBC (SERVER=…;UID=…) or ADO.NET (Data Source=…;User Id=…) format."""
     spec = ConnSpec(name=name)
     extra: list[str] = []
     for key, val in _split_conn_string(cs):
@@ -180,7 +180,7 @@ def parse_import(text: str) -> list[ConnSpec]:
     data = tomllib.loads(text)
     conns = data.get("connections") or {}
     if not conns:
-        raise ValueError("el archivo no tiene ninguna sección [connections.<nombre>]")
+        raise ValueError("no connection found: there is no [connections.<name>] section")
     specs = []
     for name, c in conns.items():
         if c.get("connection_string"):
@@ -206,40 +206,40 @@ def parse_import(text: str) -> list[ConnSpec]:
 
 
 def ask_connections() -> list[ConnSpec]:
-    """Preguntas en consola. Lo secreto (clave o connection string completo) se escribe oculto."""
+    """Console prompts. Secrets (password or full connection string) are typed hidden."""
 
     def ask(q: str, default: str = "") -> str:
         a = input(f"  {q}{f' [{default}]' if default else ''}: ").strip()
         return a or default
 
     def yes(q: str, default: bool) -> bool:
-        a = input(f"  {q} [{'S/n' if default else 's/N'}]: ").strip().lower()
-        return default if not a else a in ("s", "si", "sí", "y", "yes")
+        a = input(f"  {q} [{'Y/n' if default else 'y/N'}]: ").strip().lower()
+        return default if not a else a in ("y", "yes")
 
     specs: list[ConnSpec] = []
     while True:
         print()
-        name = ask("Nombre de la conexión (ej. dev, prod)")
-        typ = ask("Tipo", "sqlserver")
-        if yes("¿Pegar un connection string completo? (se escribe oculto)", False):
-            s = parse_connection_string(name, getpass.getpass("  Connection string (oculto): "))
+        name = ask("Connection name (e.g. dev, prod)")
+        typ = ask("Type", "sqlserver")
+        if yes("Paste a full connection string? (typed hidden)", False):
+            s = parse_connection_string(name, getpass.getpass("  Connection string (hidden): "))
             s.type = typ
         else:
             s = ConnSpec(name=name, type=typ)
-            s.server = ask("Servidor (ej. srv\\INSTANCIA o host)")
-            port = ask("Puerto (vacío = el default)")
+            s.server = ask("Server (e.g. srv\\INSTANCE or host)")
+            port = ask("Port (empty = default)")
             s.port = int(port) if port else None
-            s.database = ask("Base de datos (vacío = la default del usuario)") or None
-            if yes("¿Autenticación de Windows (sin usuario/clave)?", False):
+            s.database = ask("Database (empty = the user's default)") or None
+            if yes("Windows authentication (no user/password)?", False):
                 s.auth = "windows"
             else:
-                s.user = ask("Usuario")
-                s.password = getpass.getpass("  Clave (oculta): ")
-            s.encrypt = yes("¿Cifrar la conexión (Encrypt)?", True)
-            s.trust_server_certificate = yes("¿Confiar en certificado autofirmado?", False)
+                s.user = ask("User")
+                s.password = getpass.getpass("  Password (hidden): ")
+            s.encrypt = yes("Encrypt the connection?", True)
+            s.trust_server_certificate = yes("Trust a self-signed certificate?", False)
         s.validate()
         specs.append(s)
-        if not yes("¿Agregar otra conexión?", False):
+        if not yes("Add another connection?", False):
             return specs
 
 
@@ -253,22 +253,22 @@ def _sys32() -> Path:
 
 
 def protect_dir(d: Path) -> None:
-    """Carpeta que solo SYSTEM y Administradores pueden leer o escribir (requiere elevación)."""
+    """Folder that only SYSTEM and Administrators can read or write (requires elevation)."""
     d.mkdir(parents=True, exist_ok=True)
     icacls = str(_sys32() / "icacls.exe")
     steps = [
         [str(d), "/setowner", "*S-1-5-32-544", "/T", "/C", "/Q"],
-        # Solo en la carpeta: aplicado con /T a un ARCHIVO, (OI)(CI) no le da nada y lo deja sin permisos
-        # (ni un administrador podía abrir la bóveda). Lo de adentro lo hereda.
+        # Folder only: applied with /T to a FILE, (OI)(CI) grants it nothing and leaves it with no permissions
+        # (not even an administrator could open the vault). Its contents inherit.
         [str(d), "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", "/C", "/Q"],
     ]
     if any(d.iterdir()):
-        # lo que ya existe vuelve a heredar de la carpeta (repara también archivos que quedaron sin permisos)
+        # existing contents inherit from the folder again (this also repairs files left with no permissions)
         steps.append([str(d / "*"), "/reset", "/T", "/C", "/Q"])
     for args in steps:
         r = subprocess.run([icacls, *args], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
         if r.returncode != 0:
-            raise RuntimeError(f"icacls falló: {r.stdout.decode('utf-8', 'replace')}{r.stderr.decode('utf-8', 'replace')}")
+            raise RuntimeError(f"icacls failed: {r.stdout.decode('utf-8', 'replace')}{r.stderr.decode('utf-8', 'replace')}")
 
 
 def open_or_create(loc: VaultLocation, password: str | None = None):
@@ -276,22 +276,22 @@ def open_or_create(loc: VaultLocation, password: str | None = None):
 
     if loc.kdbx.exists():
         keyfile = str(loc.key_file) if loc.key_file else None
-        for intento in range(10):
+        for attempt in range(10):
             try:
                 return PyKeePass(str(loc.kdbx), password=password, keyfile=keyfile), False
             except PermissionError:
-                # en Windows, "en uso por otro proceso" también llega como PermissionError (antivirus, KeePassXC…)
-                if intento == 9:
+                # on Windows, "in use by another process" also shows up as PermissionError (antivirus, KeePassXC…)
+                if attempt == 9:
                     raise PermissionError(
-                        f"no se pudo abrir {loc.kdbx.name}: otro programa la tiene abierta (¿otro broker, "
-                        "KeePassXC, el antivirus?) o faltan permisos. Ciérralo y vuelve a intentar."
+                        f"could not open {loc.kdbx.name}: another program has it open (another broker, "
+                        "KeePassXC, the antivirus?) or permissions are missing. Close it and try again."
                     ) from None
                 time.sleep(0.5)
     if loc.key_file is None:
-        raise ValueError("una bóveda nueva necesita key file")
+        raise ValueError("a new vault needs a key file")
     loc.kdbx.parent.mkdir(parents=True, exist_ok=True)
     if not loc.key_file.exists():
-        loc.key_file.write_bytes(secrets.token_bytes(32))  # key file binario de 32 bytes (formato KeePass)
+        loc.key_file.write_bytes(secrets.token_bytes(32))  # 32-byte binary key file (KeePass format)
     return create_database(str(loc.kdbx), password=password, keyfile=str(loc.key_file)), True
 
 
@@ -319,8 +319,8 @@ def read(loc: VaultLocation, password: str | None = None, names: list[str] | Non
         db = PyKeePass(str(loc.kdbx), password=password, keyfile=str(loc.key_file) if loc.key_file else None)
     except Exception as e:  # noqa: BLE001
         if type(e).__name__ == "CredentialsError":
-            raise RuntimeError("key file o contraseña de la bóveda incorrectos") from None
-        raise RuntimeError(f"no se pudo abrir la bóveda {loc.kdbx} ({type(e).__name__}: {e})") from None
+            raise RuntimeError("wrong key file or vault password") from None
+        raise RuntimeError(f"could not open the vault {loc.kdbx} ({type(e).__name__}: {e})") from None
     out: dict[str, ConnSpec] = {}
     try:
         for e in db.root_group.entries:
@@ -346,14 +346,14 @@ def read(loc: VaultLocation, password: str | None = None, names: list[str] | Non
     if names:
         missing = [n for n in names if n not in out]
         if missing:
-            raise RuntimeError(f"la bóveda no tiene las conexiones: {', '.join(missing)}")
+            raise RuntimeError(f"the vault does not contain the connections: {', '.join(missing)}")
     return out
 
 
-# ---------------------------------------------------------------- registro de bóvedas
-# broker\config\vaults.json: solo informativo (nombre, modo, nombres de conexiones, fechas).
-# A propósito NO guarda rutas: para encontrar una bóveda hay que ir a buscarla.
-# El broker NO lo usa para abrir bóvedas; si se altera, lo peor es un listado incorrecto.
+# ---------------------------------------------------------------- vault registry
+# broker\config\vaults.json: informational only (name, mode, connection names, dates).
+# On purpose it does NOT store paths: to find a vault you have to go look for it.
+# The broker does NOT use it to open vaults; if it gets tampered with, the worst case is a wrong listing.
 
 REGISTRY = BROKER_ROOT / "config" / "vaults.json"
 
@@ -378,7 +378,7 @@ def register(loc: VaultLocation, name: str, connections: list[str]) -> None:
 
 
 def list_vaults(elevated: bool) -> list[dict]:
-    """Registro + bóvedas encontradas en disco. `status`: ok | falta | sin verificar | no registrada."""
+    """Registry + vaults found on disk. `status`: ok | missing | unverified | unregistered."""
     rows: dict[str, dict] = {}
     for key, v in load_registry().get("vaults", {}).items():
         rows[key] = {k: val for k, val in v.items() if k != "path"}
@@ -386,7 +386,7 @@ def list_vaults(elevated: bool) -> list[dict]:
     for mode in ("insecure", "secure"):
         d = vault_dir(mode)
         if mode == "secure" and not elevated:
-            continue  # sin elevar no se puede ver dentro de la carpeta segura (es la idea)
+            continue  # without elevation you can't see inside the secure folder (that's the point)
         try:
             for f in d.glob("*.kdbx"):
                 found[f"{mode}:{f.stem}"] = f
@@ -394,18 +394,18 @@ def list_vaults(elevated: bool) -> list[dict]:
             pass
     for key, row in rows.items():
         if row.get("mode") == "secure" and not elevated:
-            row["status"] = "sin verificar (requiere elevar)" if vault_dir("secure").exists() else "falta"
+            row["status"] = "unverified (requires elevation)" if vault_dir("secure").exists() else "missing"
         else:
-            row["status"] = "ok" if key in found else "falta"
+            row["status"] = "ok" if key in found else "missing"
     for key, f in found.items():
         if key not in rows:
             mode, name = key.split(":", 1)
-            rows[key] = {"name": name, "mode": mode, "connections": [], "status": "no registrada"}
+            rows[key] = {"name": name, "mode": mode, "connections": [], "status": "unregistered"}
     return sorted(rows.values(), key=lambda r: (r.get("mode", ""), r.get("name", "")))
 
 
 def shred(path: Path) -> None:
-    """Sobrescribe con ceros y borra (sin papelera). En SSD no hay garantía física de borrado."""
+    """Overwrites with zeros and deletes (no recycle bin). On an SSD there is no physical erase guarantee."""
     size = path.stat().st_size
     with path.open("r+b") as f:
         f.write(b"\0" * size)

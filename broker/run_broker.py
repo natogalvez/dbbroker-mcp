@@ -1,5 +1,5 @@
-"""Punto de entrada del broker. Se corre con `python -I` (aislado): Python no agrega la carpeta del
-script ni la actual a sys.path, así que agregamos explícitamente SOLO esta carpeta."""
+"""Broker entry point. It runs with `python -I` (isolated): Python adds neither the script's folder nor
+the current one to sys.path, so we explicitly add ONLY this folder."""
 
 import sys
 from pathlib import Path

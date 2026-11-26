@@ -1,4 +1,4 @@
-"""Tests sin SQL Server real: conexión simulada + broker real en un hilo + cliente MCP real."""
+"""Tests without a real SQL Server: fake connection + real broker in a thread + real MCP client."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import pytest
 
 from sqlmcp_broker import broker, protocol, sqlclass, vault  # noqa: E402
 
-# ---------------------------------------------------------------- clasificador
+# ---------------------------------------------------------------- classifier
 
 
 @pytest.mark.parametrize(
@@ -23,17 +23,17 @@ from sqlmcp_broker import broker, protocol, sqlclass, vault  # noqa: E402
         ("select [delete], 'drop table x' from t -- insert", False),
         ("WITH c AS (SELECT 1 a) SELECT * FROM c", False),
         ("SELECT * FROM t /* nested /* */ DELETE */ ", False),
-        ("SELECT * INTO nueva FROM t", True),
+        ("SELECT * INTO new_table FROM t", True),
         ("DELETE FROM t", True),
         ("/* x */ update t set a=1", True),
         ("sp_who", True),
-        ("dbo.MiProc 1", True),
+        ("dbo.MyProc 1", True),
         ("SELECT 1; EXEC('drop table t')", True),
-        ("USE otra", True),
+        ("USE other_db", True),
         ("SELECT 'it''s' ; TRUNCATE TABLE t", True),
     ],
 )
-def test_clasificador(sql, is_write):
+def test_classifier(sql, is_write):
     assert bool(sqlclass.write_reasons(sql)) == is_write
 
 
@@ -93,12 +93,12 @@ def env(tmp_path, monkeypatch):
     b = broker.Broker(
         {
             "broker": {"confirm_timeout": 1},
-            # ajustes por conexión desde la config; los datos de conexión vienen de la bóveda
+            # per-connection settings from the config; connection data comes from the vault
             "connections": {"prod": {"write_policy": "deny"}, "lab": {"write_policy": "trust"}},
         }
     )
     for name in ("dev", "prod", "lab"):
-        b.add_profile(vault.ConnSpec(name=name, server="srv-secreto", database="db")).conn = FakeConn(log)
+        b.add_profile(vault.ConnSpec(name=name, server="srv-secret", database="db")).conn = FakeConn(log)
     t = threading.Thread(target=b.serve, daemon=True)
     t.start()
     for _ in range(50):
@@ -116,7 +116,7 @@ def _err(fn) -> str:
     return str(e.value)
 
 
-def test_lectura_trunca_y_revierte(env):
+def test_read_truncates_and_rolls_back(env):
     b, server, log = env
     r = json.loads(server.query("SELECT a,b FROM t", max_rows=4))
     assert r["kind"] == "read"
@@ -124,10 +124,10 @@ def test_lectura_trunca_y_revierte(env):
     assert log[-1] == "rollback"
 
 
-def test_politicas_de_escritura(env):
+def test_write_policies(env):
     b, server, log = env
-    assert "solo lectura" in _err(lambda: server.query("DELETE FROM t", connection="prod"))
-    assert "RECHAZÓ" in _err(lambda: server.query("DELETE FROM t"))  # nadie aprueba: timeout
+    assert "read-only" in _err(lambda: server.query("DELETE FROM t", connection="prod"))
+    assert "REJECTED" in _err(lambda: server.query("DELETE FROM t"))  # nobody approves: timeout
     json.loads(server.query("DELETE FROM t", connection="lab"))
     assert log[-1] == "commit"
     b.trust.grant(60)
@@ -136,23 +136,23 @@ def test_politicas_de_escritura(env):
     b.trust.revoke()
 
 
-def test_errores_limpios_y_params(env):
+def test_clean_errors_and_params(env):
     b, server, log = env
     e = _err(lambda: server.query("SELECT FAIL"))
     assert "Invalid object name" in e and "Microsoft" not in e
-    server.describe_table("dbo.Clientes")
-    assert log[-2][2] == ("dbo", "Clientes")
-    assert "no existe" in _err(lambda: server.query("SELECT 1", connection="nope"))
+    server.describe_table("dbo.Customers")
+    assert log[-2][2] == ("dbo", "Customers")
+    assert "does not exist" in _err(lambda: server.query("SELECT 1", connection="nope"))
 
 
-def test_status_no_expone_secretos(env):
+def test_status_hides_secrets(env):
     b, server, log = env
     st = json.loads(server.list_connections())
     assert {c["name"] for c in st["connections"]} == {"dev", "prod", "lab"}
-    assert "srv-secreto" not in json.dumps(st)  # el servidor vive en la bóveda y no se expone
+    assert "srv-secret" not in json.dumps(st)  # the server lives in the vault and is not exposed
 
 
-def test_clave_de_sesion_invalida(env):
+def test_invalid_session_key(env):
     st = json.loads(protocol.state_file().read_text())
     with socket.create_connection(("127.0.0.1", st["port"])) as s:
         protocol.client_handshake(s, b"x" * 32)
@@ -161,16 +161,16 @@ def test_clave_de_sesion_invalida(env):
             protocol.recv_msg(s)
 
 
-# ---------------------------------------------------------------- bóveda
+# ---------------------------------------------------------------- vault
 
 
-def test_connection_string_adonet_y_odbc():
+def test_connection_string_adonet_and_odbc():
     s = vault.parse_connection_string(
         "dev",
-        "Data Source=tcp:srv\\INST,1444;Initial Catalog=Ventas;User Id=app;Password={p;a}}ss};"
+        "Data Source=tcp:srv\\INST,1444;Initial Catalog=Sales;User Id=app;Password={p;a}}ss};"
         "TrustServerCertificate=True;Encrypt=False;MultipleActiveResultSets=true;Application Intent=ReadOnly",
     )
-    assert (s.server, s.port, s.database, s.user, s.password) == ("srv\\INST", 1444, "Ventas", "app", "p;a}ss")
+    assert (s.server, s.port, s.database, s.user, s.password) == ("srv\\INST", 1444, "Sales", "app", "p;a}ss")
     assert s.trust_server_certificate and not s.encrypt
     assert s.options == "ApplicationIntent=ReadOnly"
     o = vault.parse_connection_string("x", "DRIVER={ODBC Driver 18 for SQL Server};SERVER=h;UID=u;PWD='it''s'")
@@ -179,7 +179,7 @@ def test_connection_string_adonet_y_odbc():
     assert w.auth == "windows"
 
 
-def test_import_toml_y_validacion():
+def test_import_toml_and_validation():
     specs = vault.parse_import(
         """
 [connections.dev]
@@ -194,13 +194,13 @@ connection_string = 'Server=s2;Database=d2;UID=u2;PWD=p2'
 """
     )
     assert [(s.name, s.server, s.port, s.user) for s in specs] == [("dev", "srv", 1433, "u"), ("prod", "s2", None, "u2")]
-    with pytest.raises(ValueError, match="no soportado"):
+    with pytest.raises(ValueError, match="not supported"):
         vault.parse_import("[connections.x]\ntype='postgres'\nserver='s'\nuser='u'")
-    with pytest.raises(ValueError, match="falta el servidor"):
+    with pytest.raises(ValueError, match="missing server"):
         vault.parse_import("[connections.x]\nuser='u'")
 
 
-def test_boveda_crear_leer_y_key_file(tmp_path):
+def test_vault_create_read_and_key_file(tmp_path):
     loc = vault.VaultLocation(tmp_path / "v.kdbx", tmp_path / "v.keyx", "insecure")
     db, created = vault.open_or_create(loc)
     assert created and loc.key_file.stat().st_size == 32
@@ -217,14 +217,14 @@ def test_boveda_crear_leer_y_key_file(tmp_path):
     assert (d.server, d.port, d.database, d.user, d.password) == ("srv", 1444, "db", "u", "p!}")
     assert d.trust_server_certificate and d.encrypt and d.options == "ApplicationIntent=ReadOnly"
     assert set(vault.read(loc, names=["prod"])) == {"prod"}
-    with pytest.raises(RuntimeError, match="no tiene las conexiones"):
+    with pytest.raises(RuntimeError, match="does not contain the connections"):
         vault.read(loc, names=["nope"])
-    # otro key file no abre la bóveda
-    other = tmp_path / "otro.keyx"
+    # a different key file does not open the vault
+    other = tmp_path / "other.keyx"
     other.write_bytes(b"\1" * 32)
-    with pytest.raises(RuntimeError, match="incorrectos"):
+    with pytest.raises(RuntimeError, match="wrong key file"):
         vault.read(vault.VaultLocation(loc.kdbx, other, "insecure"))
-    # el broker arma el connection string ODBC a partir de la bóveda
+    # the broker builds the ODBC connection string from the vault
     cs = broker.Profile(d, {}, {}).connection_string(d.user, d.password)
     assert "SERVER={srv,1444}" in cs and "PWD={p!}}}" in cs and "ApplicationIntent={ReadOnly}" in cs
 
@@ -232,11 +232,11 @@ def test_boveda_crear_leer_y_key_file(tmp_path):
 KPXC = r"C:\AppsMisc\KeePassXC\keepassxc-cli.exe"
 
 
-def test_boveda_compatible_con_keepassxc(tmp_path):
+def test_vault_compatible_with_keepassxc(tmp_path):
     import shutil
 
     if not shutil.which(KPXC):
-        pytest.skip("keepassxc-cli no disponible")
+        pytest.skip("keepassxc-cli not available")
     loc = vault.VaultLocation(tmp_path / "v.kdbx", tmp_path / "v.keyx", "insecure")
     db, _ = vault.open_or_create(loc)
     vault.store(db, vault.ConnSpec(name="dev", server="s", user="u", password="p"))
@@ -246,37 +246,37 @@ def test_boveda_compatible_con_keepassxc(tmp_path):
     assert r.returncode == 0 and "dev" in r.stdout
 
 
-def test_shred_borra(tmp_path):
-    f = tmp_path / "conexiones.toml"
+def test_shred_deletes(tmp_path):
+    f = tmp_path / "connections.toml"
     f.write_text("password = 'x'")
     vault.shred(f)
     assert not f.exists()
 
 
-def test_editor_connection_string_suelto_y_toml():
+def test_editor_bare_connection_string_and_toml():
     from sqlmcp_broker import editor
 
     t = editor.TEMPLATE + "Server=h,1500;Database=d;User Id=u;Password=p;TrustServerCertificate=yes\n"
     [s] = editor.parse_editor_text(t, "prod")
     assert (s.name, s.server, s.port, s.user, s.password, s.trust_server_certificate) == ("prod", "h", 1500, "u", "p", True)
-    specs = editor.parse_editor_text(editor.TEMPLATE + "[connections.a]\nserver='x'\nuser='u'\npassword='p'\n", "ignorado")
+    specs = editor.parse_editor_text(editor.TEMPLATE + "[connections.a]\nserver='x'\nuser='u'\npassword='p'\n", "ignored")
     assert [s.name for s in specs] == ["a"]
-    with pytest.raises(ValueError, match="ninguna conexión"):
+    with pytest.raises(ValueError, match="didn.t enter any connection"):
         editor.parse_editor_text(editor.TEMPLATE, "dev")
-    with pytest.raises(ValueError, match="nombre de la conexión"):
+    with pytest.raises(ValueError, match="connection name"):
         editor.parse_editor_text("Server=h;UID=u;PWD=p", "  ")
-    # sin [connections.x]: toma el nombre de arriba
-    cs = "Server=127.0.0.1,14333;Database=Pruebas;User Id=u;Password=p;TrustServerCertificate=True"
-    for texto in (f"connection_string = '{cs}'", f"'{cs}'", cs, "server = 'h'\nport = 1500\nuser = 'u'\npassword = 'p'"):
-        [s] = editor.parse_editor_text(editor.TEMPLATE + texto, "dev")
+    # without [connections.x]: uses the name from the top field
+    cs = "Server=127.0.0.1,14333;Database=Tests;User Id=u;Password=p;TrustServerCertificate=True"
+    for text in (f"connection_string = '{cs}'", f"'{cs}'", cs, "server = 'h'\nport = 1500\nuser = 'u'\npassword = 'p'"):
+        [s] = editor.parse_editor_text(editor.TEMPLATE + text, "dev")
         assert s.name == "dev" and s.user == "u" and s.password == "p"
     [s] = editor.parse_editor_text(f"connection_string = '{cs}'", "dev")
-    assert (s.server, s.port, s.database, s.trust_server_certificate) == ("127.0.0.1", 14333, "Pruebas", True)
-    [s] = editor.parse_editor_text("Server=1.2.3.4,1433;UID=u;PWD=p", "x")  # empieza con dígito pero no es TOML
+    assert (s.server, s.port, s.database, s.trust_server_certificate) == ("127.0.0.1", 14333, "Tests", True)
+    [s] = editor.parse_editor_text("Server=1.2.3.4,1433;UID=u;PWD=p", "x")  # starts with a digit but is not TOML
     assert (s.server, s.port) == ("1.2.3.4", 1433)
 
 
-def test_registro_de_bovedas(tmp_path, monkeypatch):
+def test_vault_registry(tmp_path, monkeypatch):
     monkeypatch.setattr(vault, "REGISTRY", tmp_path / "vaults.json")
     monkeypatch.setattr(vault, "vault_dir", lambda mode: tmp_path / mode)
     ins = vault.VaultLocation(tmp_path / "insecure" / "a.kdbx", tmp_path / "insecure" / "a.keyx", "insecure")
@@ -284,12 +284,12 @@ def test_registro_de_bovedas(tmp_path, monkeypatch):
     db.save()
     vault.register(ins, "a", ["dev", "prod"])
     vault.register(vault.VaultLocation(tmp_path / "secure" / "s.kdbx", None, "secure"), "s", ["x"])
-    (tmp_path / "insecure" / "huerfana.kdbx").write_bytes(b"")  # en disco pero no registrada
+    (tmp_path / "insecure" / "orphan.kdbx").write_bytes(b"")  # on disk but not registered
     rows = {r["name"]: r for r in vault.list_vaults(elevated=False)}
     assert rows["a"]["status"] == "ok" and rows["a"]["connections"] == ["dev", "prod"]
-    assert rows["s"]["status"] == "falta"  # sin elevar y sin carpeta segura
-    assert rows["huerfana"]["status"] == "no registrada"
+    assert rows["s"]["status"] == "missing"  # not elevated and no secure folder
+    assert rows["orphan"]["status"] == "unregistered"
     ins.kdbx.unlink()
-    assert {r["name"]: r for r in vault.list_vaults(elevated=False)}["a"]["status"] == "falta"
+    assert {r["name"]: r for r in vault.list_vaults(elevated=False)}["a"]["status"] == "missing"
     assert all("path" not in r for r in vault.list_vaults(elevated=False))
     assert "path" not in vault.REGISTRY.read_text()

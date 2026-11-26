@@ -1,8 +1,8 @@
-"""Ventana de edición propia para -NewVault: como un Notepad, pero sin archivo y sin caché.
+"""The broker's own editor window for -NewVault: like Notepad, but with no file and no cache.
 
-Lo que escribes o pegas va de la ventana a la memoria del broker y de ahí a la bóveda; nunca se escribe
-en disco. Corre dentro del broker (elevado), así que un proceso sin elevar no puede leer su contenido
-ni mandarle teclas. Al cerrarla se vacía el portapapeles, por si pegaste un connection string.
+What you type or paste goes from the window to the broker's memory and from there to the vault; it is
+never written to disk. It runs inside the broker (elevated), so a non-elevated process can't read its
+contents or send it keystrokes. Closing it clears the clipboard, in case you pasted a connection string.
 """
 
 from __future__ import annotations
@@ -16,21 +16,21 @@ import winreg
 
 from . import vault
 
-# "clave = valor" con el valor entre comillas, número o booleano: es TOML, no un connection string
+# "key = value" with a quoted, numeric or boolean value: it is TOML, not a connection string
 _ASSIGNMENT = re.compile(r"""^[A-Za-z_]+\s*=\s*(['"]|\d|true\b|false\b)""", re.IGNORECASE)
 
 TEMPLATE = """\
-# Pega aquí un connection string (ODBC o ADO.NET) y pon el nombre de la conexión arriba,
-# o llena una o más conexiones con este formato (las líneas con # se ignoran).
-# Para UNA conexión puedes omitir el [connections.x]: usa el nombre de arriba.
+# Paste a connection string here (ODBC or ADO.NET) and put the connection name at the top,
+# or fill in one or more connections using this format (lines starting with # are ignored).
+# For ONE connection you can leave out [connections.x]: the name at the top is used.
 #
 # [connections.dev]
-# server = 'srv\\INSTANCIA'
-# port = 1433                      # opcional
-# database = 'MiBase'
-# user = 'usuario'
-# password = 'clave'
-# trust_server_certificate = true  # si el certificado es autofirmado
+# server = 'srv\\INSTANCE'
+# port = 1433                      # optional
+# database = 'MyDatabase'
+# user = 'username'
+# password = 'password'
+# trust_server_certificate = true  # if the certificate is self-signed
 #
 # [connections.prod]
 # connection_string = 'Server=...;Database=...;User Id=...;Password=...'
@@ -39,18 +39,18 @@ TEMPLATE = """\
 
 
 def parse_editor_text(text: str, name: str) -> list[vault.ConnSpec]:
-    """TOML con [connections.*], o un connection string suelto (usa `name`)."""
+    """TOML with [connections.*], or a bare connection string (uses `name`)."""
     body = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#")).strip()
     if not body:
-        raise ValueError("no escribiste ninguna conexión")
+        raise ValueError("you didn't enter any connection")
     if "[connections." in body:
         return vault.parse_import(body)
     name = name.strip()
     if not name:
-        raise ValueError("escribe el nombre de la conexión (arriba)")
+        raise ValueError("enter the connection name (at the top)")
     if _ASSIGNMENT.match(body):
-        # campos sueltos sin encabezado (server = '...', connection_string = '...'): usan el nombre de arriba.
-        # "Server=1.2.3.4,1433;..." también empieza así, pero no es TOML válido: sigue como connection string.
+        # bare fields with no header (server = '...', connection_string = '...'): use the name at the top.
+        # "Server=1.2.3.4,1433;..." starts the same way but isn't valid TOML: it stays a connection string.
         wrapped = f"[connections.{json.dumps(name)}]\n{body}"
         try:
             tomllib.loads(wrapped)
@@ -60,7 +60,7 @@ def parse_editor_text(text: str, name: str) -> list[vault.ConnSpec]:
             return vault.parse_import(wrapped)
     cs = " ".join(body.split("\n")).strip()
     if len(cs) >= 2 and cs[0] == cs[-1] and cs[0] in "'\"":
-        cs = cs[1:-1]  # connection string pegado con comillas
+        cs = cs[1:-1]  # connection string pasted with quotes
     spec = vault.parse_connection_string(name, cs)
     spec.validate()
     return [spec]
@@ -68,7 +68,7 @@ def parse_editor_text(text: str, name: str) -> list[vault.ConnSpec]:
 
 def clear_clipboard() -> None:
     u32 = ctypes.windll.user32
-    for _ in range(10):  # otro programa puede tenerlo abierto un instante
+    for _ in range(10):  # another program may hold it open for a moment
         if u32.OpenClipboard(None):
             try:
                 u32.EmptyClipboard()
@@ -86,8 +86,8 @@ def clipboard_history_enabled() -> bool:
         return False
 
 
-def edit_connections(title: str = "sqlmcp · nueva conexión", _autofill: tuple[str, str] | None = None) -> list[vault.ConnSpec] | None:
-    """Abre la ventana. Devuelve las conexiones, o None si se cancela. `_autofill` (nombre, texto) es para pruebas."""
+def edit_connections(title: str = "sqlmcp · new connection", _autofill: tuple[str, str] | None = None) -> list[vault.ConnSpec] | None:
+    """Opens the window. Returns the connections, or None if cancelled. `_autofill` (name, text) is for tests."""
     import tkinter as tk
     from tkinter import font
 
@@ -100,7 +100,7 @@ def edit_connections(title: str = "sqlmcp · nueva conexión", _autofill: tuple[
 
     top = tk.Frame(root, padx=10, pady=8)
     top.pack(fill="x")
-    tk.Label(top, text="Nombre de la conexión (si no usas [connections.x]):").pack(side="left")
+    tk.Label(top, text="Connection name (if you don't use [connections.x]):").pack(side="left")
     name_var = tk.StringVar(value="dev")
     tk.Entry(top, textvariable=name_var, width=20, font=mono).pack(side="left", padx=8)
 
@@ -122,13 +122,13 @@ def edit_connections(title: str = "sqlmcp · nueva conexión", _autofill: tuple[
     def save() -> None:
         try:
             result["specs"] = parse_editor_text(txt.get("1.0", "end"), name_var.get())
-        except Exception as e:  # noqa: BLE001 - el error se muestra en la ventana y se puede corregir
+        except Exception as e:  # noqa: BLE001 - the error is shown in the window and can be fixed
             err.config(text=str(e))
             return
         close()
 
-    tk.Button(bottom, text="Cancelar", width=12, command=close).pack(side="right")
-    tk.Button(bottom, text="Guardar", width=12, command=save).pack(side="right", padx=8)
+    tk.Button(bottom, text="Cancel", width=12, command=close).pack(side="right")
+    tk.Button(bottom, text="Save", width=12, command=save).pack(side="right", padx=8)
     root.protocol("WM_DELETE_WINDOW", close)
     root.bind("<Control-s>", lambda _e: save())
 

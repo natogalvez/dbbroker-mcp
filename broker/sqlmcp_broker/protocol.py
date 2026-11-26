@@ -1,7 +1,7 @@
-"""Protocolo broker <-> MCP: TCP en 127.0.0.1, handshake HMAC, mensajes JSON con prefijo de largo.
+"""Broker <-> MCP protocol: TCP on 127.0.0.1, HMAC handshake, length-prefixed JSON messages.
 
-Solo JSON (nunca pickle): el broker puede correr elevado y no debe deserializar
-nada que permita ejecutar código desde un proceso no elevado.
+JSON only (never pickle): the broker may run elevated and must not deserialize
+anything that could run code coming from a non-elevated process.
 """
 
 from __future__ import annotations
@@ -25,8 +25,8 @@ def state_dir() -> Path:
 
 
 def state_file() -> Path:
-    """Archivo con puerto + clave de sesión. La clave solo permite hablar con el
-    broker (lo mismo que ya permite el MCP); no contiene credenciales de SQL."""
+    """File with port + session key. The key only allows talking to the
+    broker (the same thing the MCP can already do); it holds no SQL credentials."""
     return state_dir() / "broker.json"
 
 
@@ -35,7 +35,7 @@ def _recv_exact(sock: socket.socket, n: int) -> bytes:
     while len(buf) < n:
         chunk = sock.recv(n - len(buf))
         if not chunk:
-            raise ConnectionError("conexión cerrada")
+            raise ConnectionError("connection closed")
         buf += chunk
     return bytes(buf)
 
@@ -43,14 +43,14 @@ def _recv_exact(sock: socket.socket, n: int) -> bytes:
 def send_msg(sock: socket.socket, obj: Any) -> None:
     data = json.dumps(obj, ensure_ascii=False, default=str).encode("utf-8")
     if len(data) > MAX_MSG:
-        raise ValueError("mensaje demasiado grande")
+        raise ValueError("message too large")
     sock.sendall(struct.pack(">I", len(data)) + data)
 
 
 def recv_msg(sock: socket.socket) -> Any:
     (n,) = struct.unpack(">I", _recv_exact(sock, 4))
     if n > MAX_MSG:
-        raise ValueError("mensaje demasiado grande")
+        raise ValueError("message too large")
     return json.loads(_recv_exact(sock, n).decode("utf-8"))
 
 

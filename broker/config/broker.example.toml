@@ -1,36 +1,36 @@
-# Config del broker (OPCIONAL: sin este archivo se usan los valores por defecto).
-# Para usarla, cópiala como broker.toml en esta misma carpeta (broker\config\); está en .gitignore.
+# Broker config (OPTIONAL: without this file the defaults are used).
+# To use it, copy it as broker.toml into this same folder (broker\config\); it is gitignored.
 #
-# Aquí NO van datos de conexión: servidor, usuario, clave, etc. viven en la bóveda (.kdbx), que se
-# crea con:  broker\start-broker.ps1 -NewVault -Secure   (o -Insecure)
-# Aquí solo se ajusta CÓMO se comporta el broker y cada conexión.
+# NO connection data goes here: server, user, password, etc. live in the vault (.kdbx), which is
+# created with:  broker\start-broker.ps1 -NewVault -Secure   (or -Insecure)
+# This file only tunes HOW the broker and each connection behave.
 
 [broker]
-# port = 0                 # 0 = puerto aleatorio (recomendado)
-confirm_timeout = 120      # segundos para aprobar una escritura antes de rechazarla sola
-# require_protected = true # no abrir la bóveda si el código del broker no está protegido (Program Files)
+# port = 0                 # 0 = random port (recommended)
+confirm_timeout = 120      # seconds to approve a write before it is rejected automatically
+# require_protected = true # don't open the vault if the broker code isn't protected (Program Files)
 # default_connection = "dev"
 
 [vault]
-# mode = "auto"            # auto (la segura si existe, si no la insegura) | secure | insecure
-# name = "sqlmcp"          # nombre de la bóveda (para tener varias)
+# mode = "auto"            # auto (the secure one if it exists, otherwise the insecure one) | secure | insecure
+# name = "sqlmcp"          # vault name (to have several)
 #
-# Bóveda propia en vez de la que crea -NewVault (p. ej. un grupo exportado con KeeShare de KeePassXC).
-# Cada entrada en la raíz es una conexión: UserName/Password + atributos server, port, database, …
-# path = 'C:\ruta\a\otra.kdbx'
-# key_file = 'C:\ruta\a\otra.keyx'
-# password = true          # pedir la contraseña de esa bóveda al arrancar
+# Your own vault instead of the one -NewVault creates (e.g. a group exported with KeePassXC's KeeShare).
+# Each root entry is a connection: UserName/Password + attributes server, port, database, …
+# path = 'C:\path\to\other.kdbx'
+# key_file = 'C:\path\to\other.keyx'
+# password = true          # ask for that vault's password on startup
 
-# Valores por defecto para todas las conexiones
+# Defaults for all connections
 [defaults]
 driver = "ODBC Driver 18 for SQL Server"
-max_rows = 1000            # tope de filas por result set
-query_timeout = 60         # segundos
+max_rows = 1000            # max rows per result set
+query_timeout = 60         # seconds
 write_policy = "confirm"   # confirm | trust | deny
 
-# Ajustes por conexión (el nombre es el de la bóveda)
+# Per-connection settings (the name is the one in the vault)
 # [connections.prod]
-# write_policy = "deny"    # prod en solo lectura, sin importar lo que se apruebe
+# write_policy = "deny"    # prod read-only, no matter what gets approved
 #
 # [connections.lab]
-# write_policy = "trust"   # base local de pruebas: escrituras sin preguntar
+# write_policy = "trust"   # local test database: writes without asking
