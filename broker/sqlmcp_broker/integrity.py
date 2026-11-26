@@ -1,10 +1,9 @@
-"""¿Puede un proceso NO elevado (p. ej. Claude) modificar algo que toca la master password?
+"""¿Puede un proceso NO elevado (p. ej. Claude) modificar algo que toca las credenciales, o leer la bóveda?
 
 - verify(paths=[...]): cada ruta (y todo su contenido) debe ser modificable solo por
   SYSTEM / Administradores / TrustedInstaller, y las carpetas de arriba no deben poder
   renombrarse ni cambiar de permisos (eso permitiría reemplazar la carpeta entera).
-- verify(signed=exe): además, el .exe debe tener firma Authenticode válida del firmante esperado
-  y su carpeta completa se revisa igual (las DLLs de KeePassXC casi nunca están firmadas).
+- verify(secrets=[...]): además, nadie fuera de esos grupos puede LEERLAS (bóveda segura).
 
 Corre la PowerShell de System32 (ruta obtenida de la API de Windows, no de variables de entorno)
 con -NoProfile, porque el perfil de PowerShell del usuario es editable sin elevar.
@@ -18,7 +17,6 @@ import json
 import subprocess
 from pathlib import Path
 
-KEEPASSXC_SIGNER = "DroidMonkey Apps, LLC"
 MAX_REPORTED = 40
 
 _PS = r"""
@@ -33,6 +31,8 @@ $trusted = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-18310380
 $fullMask = [int64](0x2 -bor 0x4 -bor 0x10 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 -bor 0x40000000)
 # Carpetas de arriba: lo que permite renombrarlas, borrar/reemplazar hijos o cambiar permisos.
 $ancMask = [int64](0x40 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000)
+# Secretos: además, ReadData 0x1 y GENERIC_READ.
+$readMask = [int64]($fullMask -bor 0x1 -bor 0x80000000)
 $sections = [Security.AccessControl.AccessControlSections]'Owner, Access'
 $problems = New-Object 'System.Collections.Generic.List[string]'
 $seen = New-Object 'System.Collections.Generic.HashSet[string]'
@@ -54,7 +54,8 @@ function Check([string]$path, [int64]$mask, [bool]$isDir) {
         if (([int]$r.PropagationFlags -band 2) -ne 0) { continue }   # InheritOnly: no aplica a este objeto
         if ($trusted -contains $r.IdentityReference.Value) { continue }
         if (([int64]$r.FileSystemRights -band $mask) -ne 0) {
-            Add "$path : $(Name $r.IdentityReference.Value) puede modificar ($($r.FileSystemRights))"
+            $verb = if ($mask -eq $readMask) { 'tiene acceso' } else { 'puede modificar' }
+            Add "$path : $(Name $r.IdentityReference.Value) $verb ($($r.FileSystemRights))"
         }
     }
 }
@@ -64,32 +65,22 @@ function Ancestors([string]$p) {
     while ($d) { Check $d $ancMask $true; $d = [IO.Path]::GetDirectoryName($d) }
 }
 
-function Tree([string]$p) {
+function Tree([string]$p, [int64]$mask) {
     if ([IO.Directory]::Exists($p)) {
-        Check $p $fullMask $true
+        Check $p $mask $true
         foreach ($i in [IO.Directory]::EnumerateFileSystemEntries($p, '*', [IO.SearchOption]::AllDirectories)) {
             if ($script:full) { break }
-            Check $i $fullMask ([IO.Directory]::Exists($i))
+            Check $i $mask ([IO.Directory]::Exists($i))
         }
         Ancestors $p
     } elseif ([IO.File]::Exists($p)) {
-        Check $p $fullMask $false
+        Check $p $mask $false
         Ancestors $p
     } else { Add "no existe: $p" }
 }
 
-if ($req.signed) {
-    if (-not [IO.File]::Exists($req.signed)) { Add "no existe: $($req.signed)" }
-    else {
-        $sig = Get-AuthenticodeSignature -LiteralPath $req.signed
-        $signer = if ($sig.SignerCertificate) { $sig.SignerCertificate.GetNameInfo('SimpleName', $false) } else { '(sin firma)' }
-        if ($sig.Status -ne 'Valid' -or $signer -ne $req.signer) {
-            Add "firma de $($req.signed) : estado=$($sig.Status), firmante=$signer (se esperaba '$($req.signer)')"
-        }
-        Tree ([IO.Path]::GetDirectoryName($req.signed))
-    }
-}
-foreach ($p in @($req.paths)) { if ($p) { Tree $p } }
+foreach ($p in @($req.paths)) { if ($p) { Tree $p $fullMask } }
+foreach ($p in @($req.secrets)) { if ($p) { Tree $p $readMask } }
 if ($script:full) { $problems.Add("(revisión detenida tras $max problemas)") }
 ConvertTo-Json -Compress -InputObject @($problems)
 """
@@ -105,14 +96,12 @@ def _system32() -> Path:
 def verify(
     *,
     paths: list[str | Path] = (),  # type: ignore[assignment]
-    signed: str | Path | None = None,
-    signer: str = KEEPASSXC_SIGNER,
+    secrets: list[str | Path] = (),  # type: ignore[assignment]
 ) -> list[str]:
     """Lista de problemas; vacía = OK."""
     req = {
         "paths": [str(Path(p).resolve()) for p in paths],
-        "signed": str(Path(signed).resolve()) if signed else None,
-        "signer": signer,
+        "secrets": [str(Path(p).resolve()) for p in secrets],
         "max": MAX_REPORTED,
     }
     ps = _system32() / "WindowsPowerShell" / "v1.0" / "powershell.exe"

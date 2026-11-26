@@ -6,3 +6,7 @@ broker/.python/
 broker/.venv/
 broker/.uv-cache/
 broker/bin/
+broker/vault/
+broker/config/conexiones.toml
+*.kdbx
+*.keyx

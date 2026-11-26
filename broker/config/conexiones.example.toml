@@ -1,0 +1,24 @@
+# Plantilla para:  broker\start-broker.ps1 -NewVault -Secure -From <este archivo>
+# El broker la importa a la bóveda y luego la SOBRESCRIBE Y BORRA.
+#
+# Mejor aún: no uses archivo. Sin -From, -NewVault te pregunta los datos en su ventana y la clave
+# se escribe oculta, sin tocar el disco. Si usas archivo, créalo fuera de carpetas sincronizadas
+# (OneDrive…) y ten en cuenta que algunos editores (Notepad de Windows 11, VS Code) guardan copias
+# del contenido en su caché dentro de tu perfil.
+
+# Forma 1: campo por campo
+[connections.dev]
+type = "sqlserver"                 # por ahora el único soportado
+server = 'localhost\SQLEXPRESS'    # o 'host'
+# port = 1433                      # opcional
+database = 'MiBase'                # opcional
+user = 'usuario'
+password = 'clave'
+# auth = "windows"                 # autenticación de Windows: sin user/password
+encrypt = true
+trust_server_certificate = true    # si el certificado es autofirmado
+# options = 'ApplicationIntent=ReadOnly;MultiSubnetFailover=Yes'
+
+# Forma 2: connection string completo (ODBC o ADO.NET)
+# [connections.prod]
+# connection_string = 'Server=sql-prod;Database=ERP;User Id=lector;Password=...;TrustServerCertificate=True'

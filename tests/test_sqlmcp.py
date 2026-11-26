@@ -11,7 +11,7 @@ import time
 import pyodbc
 import pytest
 
-from sqlmcp_broker import broker, keepass, protocol, sqlclass  # noqa: E402
+from sqlmcp_broker import broker, protocol, sqlclass, vault  # noqa: E402
 
 # ---------------------------------------------------------------- clasificador
 
@@ -93,15 +93,12 @@ def env(tmp_path, monkeypatch):
     b = broker.Broker(
         {
             "broker": {"confirm_timeout": 1},
-            "connections": {
-                "dev": {"server": "x", "auth": "windows"},
-                "prod": {"server": "y", "auth": "windows", "write_policy": "deny"},
-                "lab": {"server": "z", "auth": "windows", "write_policy": "trust"},
-            },
+            # ajustes por conexión desde la config; los datos de conexión vienen de la bóveda
+            "connections": {"prod": {"write_policy": "deny"}, "lab": {"write_policy": "trust"}},
         }
     )
-    for p in b.profiles.values():
-        p.conn = FakeConn(log)
+    for name in ("dev", "prod", "lab"):
+        b.add_profile(vault.ConnSpec(name=name, server="srv-secreto", database="db")).conn = FakeConn(log)
     t = threading.Thread(target=b.serve, daemon=True)
     t.start()
     for _ in range(50):
@@ -152,7 +149,7 @@ def test_status_no_expone_secretos(env):
     b, server, log = env
     st = json.loads(server.list_connections())
     assert {c["name"] for c in st["connections"]} == {"dev", "prod", "lab"}
-    assert "keepass" not in json.dumps(st).lower()
+    assert "srv-secreto" not in json.dumps(st)  # el servidor vive en la bóveda y no se expone
 
 
 def test_clave_de_sesion_invalida(env):
@@ -164,36 +161,93 @@ def test_clave_de_sesion_invalida(env):
             protocol.recv_msg(s)
 
 
-# ---------------------------------------------------------------- keepass
+# ---------------------------------------------------------------- bóveda
+
+
+def test_connection_string_adonet_y_odbc():
+    s = vault.parse_connection_string(
+        "dev",
+        "Data Source=tcp:srv\\INST,1444;Initial Catalog=Ventas;User Id=app;Password={p;a}}ss};"
+        "TrustServerCertificate=True;Encrypt=False;MultipleActiveResultSets=true;Application Intent=ReadOnly",
+    )
+    assert (s.server, s.port, s.database, s.user, s.password) == ("srv\\INST", 1444, "Ventas", "app", "p;a}ss")
+    assert s.trust_server_certificate and not s.encrypt
+    assert s.options == "ApplicationIntent=ReadOnly"
+    o = vault.parse_connection_string("x", "DRIVER={ODBC Driver 18 for SQL Server};SERVER=h;UID=u;PWD='it''s'")
+    assert (o.server, o.user, o.password) == ("h", "u", "it's")
+    w = vault.parse_connection_string("w", "Server=h;Integrated Security=SSPI")
+    assert w.auth == "windows"
+
+
+def test_import_toml_y_validacion():
+    specs = vault.parse_import(
+        """
+[connections.dev]
+server = 'srv'
+port = 1433
+database = 'db'
+user = 'u'
+password = 'p'
+
+[connections.prod]
+connection_string = 'Server=s2;Database=d2;UID=u2;PWD=p2'
+"""
+    )
+    assert [(s.name, s.server, s.port, s.user) for s in specs] == [("dev", "srv", 1433, "u"), ("prod", "s2", None, "u2")]
+    with pytest.raises(ValueError, match="no soportado"):
+        vault.parse_import("[connections.x]\ntype='postgres'\nserver='s'\nuser='u'")
+    with pytest.raises(ValueError, match="falta el servidor"):
+        vault.parse_import("[connections.x]\nuser='u'")
+
+
+def test_boveda_crear_leer_y_key_file(tmp_path):
+    loc = vault.VaultLocation(tmp_path / "v.kdbx", tmp_path / "v.keyx", "insecure")
+    db, created = vault.open_or_create(loc)
+    assert created and loc.key_file.stat().st_size == 32
+    for spec in vault.parse_import(
+        "[connections.dev]\nserver='srv'\nport=1444\ndatabase='db'\nuser='u'\npassword='p!}'\n"
+        "trust_server_certificate=true\noptions='ApplicationIntent=ReadOnly'\n"
+        "[connections.prod]\nserver='s2'\nuser='u2'\npassword='p2'\n"
+    ):
+        vault.store(db, spec)
+    db.save()
+    got = vault.read(loc)
+    assert set(got) == {"dev", "prod"}
+    d = got["dev"]
+    assert (d.server, d.port, d.database, d.user, d.password) == ("srv", 1444, "db", "u", "p!}")
+    assert d.trust_server_certificate and d.encrypt and d.options == "ApplicationIntent=ReadOnly"
+    assert set(vault.read(loc, names=["prod"])) == {"prod"}
+    with pytest.raises(RuntimeError, match="no tiene las conexiones"):
+        vault.read(loc, names=["nope"])
+    # otro key file no abre la bóveda
+    other = tmp_path / "otro.keyx"
+    other.write_bytes(b"\1" * 32)
+    with pytest.raises(RuntimeError, match="incorrectos"):
+        vault.read(vault.VaultLocation(loc.kdbx, other, "insecure"))
+    # el broker arma el connection string ODBC a partir de la bóveda
+    cs = broker.Profile(d, {}, {}).connection_string(d.user, d.password)
+    assert "SERVER={srv,1444}" in cs and "PWD={p!}}}" in cs and "ApplicationIntent={ReadOnly}" in cs
+
 
 KPXC = r"C:\AppsMisc\KeePassXC\keepassxc-cli.exe"
 
 
-@pytest.fixture(scope="module")
-def kdbx(tmp_path_factory):
+def test_boveda_compatible_con_keepassxc(tmp_path):
     import shutil
 
     if not shutil.which(KPXC):
         pytest.skip("keepassxc-cli no disponible")
-    path = str(tmp_path_factory.mktemp("kp") / "test.kdbx")
-
-    def run(args, stdin):
-        subprocess.run([KPXC, *args], input=stdin.encode(), check=True, capture_output=True)
-
-    run(["db-create", "-q", "-p", path], "maestra123\nmaestra123\n")
-    run(["mkdir", "-q", path, "SQL"], "maestra123\n")
-    run(["add", "-q", "-u", "sa_user", "-p", path, "SQL/dev"], "maestra123\nclave!}x\nclave!}x\n")
-    return path
+    loc = vault.VaultLocation(tmp_path / "v.kdbx", tmp_path / "v.keyx", "insecure")
+    db, _ = vault.open_or_create(loc)
+    vault.store(db, vault.ConnSpec(name="dev", server="s", user="u", password="p"))
+    db.save()
+    r = subprocess.run([KPXC, "ls", "-q", "--no-password", "-k", str(loc.key_file), str(loc.kdbx)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0 and "dev" in r.stdout
 
 
-@pytest.mark.parametrize("backend", ["pykeepass", "cli"])
-def test_keepass_lee(kdbx, backend):
-    kp = {"database": kdbx, "backend": backend, "cli": KPXC}
-    assert keepass.read(kp, "maestra123", ["SQL/dev"]) == {"SQL/dev": ("sa_user", "clave!}x")}
-
-
-def test_keepass_errores(kdbx):
-    with pytest.raises(RuntimeError, match="incorrectos"):
-        keepass.read({"database": kdbx}, "mala", ["SQL/dev"])
-    with pytest.raises(RuntimeError, match="no existe la entrada"):
-        keepass.read({"database": kdbx}, "maestra123", ["SQL/nope"])
+def test_shred_borra(tmp_path):
+    f = tmp_path / "conexiones.toml"
+    f.write_text("password = 'x'")
+    vault.shred(f)
+    assert not f.exists()

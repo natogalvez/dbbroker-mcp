@@ -1,40 +1,36 @@
-# Config del broker. Copia este archivo como broker.toml en esta misma carpeta (broker\config\).
-# broker.toml está en .gitignore: tus servidores y rutas no se suben al repo.
-# Aquí NO van secretos: solo dónde está el .kdbx y el NOMBRE de cada entrada.
-
-[keepass]
-database = 'C:\ruta\a\tu\base.kdbx'
-# key_file = 'C:\ruta\a\tu.keyx'      # si tu .kdbx usa key file
-
-# backend = "pykeepass" (default): el broker abre el .kdbx él mismo, no necesita KeePassXC instalado.
-# backend = "cli": usa keepassxc-cli; debe estar en una carpeta solo-administradores (ver README).
-# backend = "cli"
-# cli = 'C:\Program Files\sqlmcp-keepassxc\keepassxc-cli.exe'
+# Config del broker (OPCIONAL: sin este archivo se usan los valores por defecto).
+# Para usarla, cópiala como broker.toml en esta misma carpeta (broker\config\); está en .gitignore.
+#
+# Aquí NO van datos de conexión: servidor, usuario, clave, etc. viven en la bóveda (.kdbx), que se
+# crea con:  broker\start-broker.ps1 -NewVault -Secure   (o -Insecure)
+# Aquí solo se ajusta CÓMO se comporta el broker y cada conexión.
 
 [broker]
 # port = 0                 # 0 = puerto aleatorio (recomendado)
 confirm_timeout = 120      # segundos para aprobar una escritura antes de rechazarla sola
-# require_protected = true # no pedir la master password salvo en modo protegido (Program Files)
+# require_protected = true # no abrir la bóveda si el código del broker no está protegido (Program Files)
 # default_connection = "dev"
 
-# Valores por defecto para todas las conexiones (cada una puede sobreescribirlos)
+[vault]
+# mode = "auto"            # auto (la segura si existe, si no la insegura) | secure | insecure
+# name = "sqlmcp"          # nombre de la bóveda (para tener varias)
+#
+# Bóveda propia en vez de la que crea -NewVault (p. ej. un grupo exportado con KeeShare de KeePassXC).
+# Cada entrada en la raíz es una conexión: UserName/Password + atributos server, port, database, …
+# path = 'C:\ruta\a\otra.kdbx'
+# key_file = 'C:\ruta\a\otra.keyx'
+# password = true          # pedir la contraseña de esa bóveda al arrancar
+
+# Valores por defecto para todas las conexiones
 [defaults]
 driver = "ODBC Driver 18 for SQL Server"
-encrypt = true
-trust_server_certificate = false   # true si el servidor usa certificado autofirmado
-max_rows = 1000                    # tope de filas por result set
-query_timeout = 60                 # segundos
-write_policy = "confirm"           # confirm | trust | deny
+max_rows = 1000            # tope de filas por result set
+query_timeout = 60         # segundos
+write_policy = "confirm"   # confirm | trust | deny
 
-[connections.dev]
-server = 'localhost\SQLEXPRESS'
-database = 'MiBase'
-auth = "keepass"                   # "keepass" o "windows" (autenticación integrada, sin clave)
-keepass_entry = 'SQL/dev'          # ruta/nombre de la entrada dentro del .kdbx
-trust_server_certificate = true
-
+# Ajustes por conexión (el nombre es el de la bóveda)
 # [connections.prod]
-# server = 'sql-prod.miempresa.local'
-# database = 'ERP'
-# keepass_entry = 'SQL/prod-lectura'
-# write_policy = "deny"            # prod en solo lectura, sin importar lo que se apruebe
+# write_policy = "deny"    # prod en solo lectura, sin importar lo que se apruebe
+#
+# [connections.lab]
+# write_policy = "trust"   # base local de pruebas: escrituras sin preguntar

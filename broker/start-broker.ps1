@@ -1,20 +1,46 @@
 <#
 .SYNOPSIS
-  Arranca el broker de sqlmcp. Lo corres TÚ, antes de abrir Claude (Claude no debe ejecutarlo:
-  la master password se escribe en la ventana del broker, nunca en la de Claude).
+  Arranca el broker de sqlmcp, o crea su bóveda. Lo corres TÚ, antes de abrir Claude. Claude no debe
+  ejecutarlo: los datos de conexión se escriben en la ventana del broker, nunca en la de Claude.
 
-  Todo queda dentro de esta carpeta: Python (.python), dependencias (.venv), caché de uv (.uv-cache)
-  y config (config\broker.toml). La primera vez descarga Python y las dependencias (verificadas con
-  los hashes de uv.lock); después solo comprueba que estén al día.
+  Todo queda dentro de esta carpeta: Python (.python), dependencias (.venv), caché de uv (.uv-cache),
+  config (config\) y, si es insegura, la bóveda (vault\). La primera vez descarga Python y las
+  dependencias (verificadas con los hashes de uv.lock); después solo comprueba que estén al día.
 
   Por defecto abre una ventana NUEVA, elevada y con -NoProfile: elevada para que un proceso sin
-  elevar no pueda leer su memoria, y sin perfil porque tu perfil de PowerShell es editable sin elevar.
+  elevar no pueda leer su memoria ni la bóveda segura, y sin perfil porque tu perfil de PowerShell
+  es editable sin elevar.
+
+.EXAMPLE
+  .\start-broker.ps1 -NewVault -Secure          # bóveda en C:\ProgramData\sqlmcp-vault (pregunta los datos)
+  .\start-broker.ps1 -NewVault -Insecure        # bóveda en broker\vault
+  .\start-broker.ps1 -NewVault -Secure -From C:\ruta\conexiones.toml   # importa y BORRA el archivo
+  .\start-broker.ps1                            # arranca con la bóveda segura si existe, si no la insegura
+  .\start-broker.ps1 -Secure -Connection dev    # solo la conexión "dev" de la bóveda segura
+.PARAMETER NewVault
+  Crea la bóveda o le agrega conexiones. Requiere -Secure o -Insecure.
+.PARAMETER Secure
+  Bóveda en C:\ProgramData\sqlmcp-vault: solo SYSTEM y Administradores pueden leerla.
+.PARAMETER Insecure
+  Bóveda en broker\vault: cualquier proceso de tu usuario puede leerla.
+.PARAMETER From
+  Con -NewVault: importa las conexiones de un .toml y después lo sobrescribe y borra.
+.PARAMETER Vault
+  Nombre de la bóveda (default: sqlmcp), para tener varias.
+.PARAMETER Connection
+  Solo conectar estas conexiones (separadas por coma). Default: todas las de la bóveda.
 .PARAMETER NoElevate
-  Corre en esta misma ventana, sin elevar (menos seguro: otro proceso tuyo podría leer su memoria).
+  Corre en esta misma ventana, sin elevar (menos seguro; no puede usar la bóveda segura).
 .PARAMETER SetupOnly
   Solo prepara/actualiza el entorno y sale.
 #>
 param(
+    [switch]$NewVault,
+    [switch]$Secure,
+    [switch]$Insecure,
+    [string]$From,
+    [string]$Vault,
+    [string]$Connection,
     [switch]$NoElevate,
     [switch]$SetupOnly,
     [switch]$Child   # uso interno: ya estamos en la ventana nueva
@@ -24,11 +50,25 @@ $ProgressPreference = 'SilentlyContinue'
 $root = $PSScriptRoot
 $ps = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
 
+if ($Secure -and $Insecure) { throw 'Usa -Secure o -Insecure, no los dos.' }
+if ($NewVault -and -not ($Secure -or $Insecure)) { throw '-NewVault necesita -Secure o -Insecure.' }
+if ($From) {
+    if (-not $NewVault) { throw '-From solo se usa con -NewVault.' }
+    $From = (Resolve-Path -LiteralPath $From).Path   # ruta absoluta: la ventana nueva arranca en otra carpeta
+}
+
 if (-not $NoElevate -and -not $Child) {
     $argList = "-NoProfile -ExecutionPolicy Bypass -NoExit -File `"$PSCommandPath`" -Child"
-    if ($SetupOnly) { $argList += ' -SetupOnly' }
+    foreach ($sw in 'NewVault', 'Secure', 'Insecure', 'SetupOnly') {
+        if ((Get-Variable $sw).Value) { $argList += " -$sw" }
+    }
+    foreach ($opt in 'From', 'Vault', 'Connection') {
+        $v = (Get-Variable $opt).Value
+        if ($v) { $argList += " -$opt `"$v`"" }
+    }
     Start-Process -FilePath $ps -Verb RunAs -ArgumentList $argList
-    Write-Host 'Broker abierto en una ventana de administrador. Cuando diga "Escuchando", ya puedes correr: claude'
+    if ($NewVault) { Write-Host 'Se abrió una ventana de administrador para crear la bóveda.' }
+    else { Write-Host 'Broker abierto en una ventana de administrador. Cuando diga "Escuchando", ya puedes correr: claude' }
     return
 }
 
@@ -65,4 +105,12 @@ if ($SetupOnly) { Write-Host "Entorno listo en $root" -ForegroundColor Green; re
 
 # ---------------------------------------------------------------- broker
 $py = Join-Path $root '.venv\Scripts\python.exe'
-& $py -I (Join-Path $root 'run_broker.py') --config (Join-Path $root 'config\broker.toml')
+# La config por defecto es config\ dentro de esta carpeta (ver DEFAULT_CONFIG en broker.py).
+$brokerArgs = @('-I', (Join-Path $root 'run_broker.py'))
+if ($Secure) { $brokerArgs += @('--vault-mode', 'secure') }
+if ($Insecure) { $brokerArgs += @('--vault-mode', 'insecure') }
+if ($Vault) { $brokerArgs += @('--vault', $Vault) }
+if ($Connection) { $brokerArgs += @('--connection', $Connection) }
+if ($NewVault) { $brokerArgs += '--new-vault' }
+if ($From) { $brokerArgs += @('--from', $From) }
+& $py @brokerArgs

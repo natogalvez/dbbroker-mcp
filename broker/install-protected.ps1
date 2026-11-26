@@ -131,9 +131,9 @@ try {
     & $git -C $Repo archive --format=zip -o (Join-Path $staging 'src.zip') $head broker
     if ($LASTEXITCODE -ne 0) { throw 'git archive falló' }
     Expand-Archive (Join-Path $staging 'src.zip') (Join-Path $staging 'src')
-    # Reemplaza el código; conserva .python, .venv, .uv-cache, bin y la config instalada.
+    # Reemplaza el código; conserva .python, .venv, .uv-cache, bin, vault y la config instalada.
     & robocopy (Join-Path $staging 'src\broker') $dest /MIR /NFL /NDL /NJH /NJS /NP `
-        /XD (Join-Path $dest '.python') (Join-Path $dest '.venv') (Join-Path $dest '.uv-cache') (Join-Path $dest 'bin') $staging `
+        /XD (Join-Path $dest '.python') (Join-Path $dest '.venv') (Join-Path $dest '.uv-cache') (Join-Path $dest 'bin') (Join-Path $dest 'vault') $staging `
         /XF broker.toml installed.json | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "robocopy falló ($LASTEXITCODE)" }
     New-Item -ItemType Directory -Force (Join-Path $dest 'bin') | Out-Null

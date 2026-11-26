@@ -3,16 +3,18 @@
 ```
 [ventana del broker: elevada, -NoProfile]       [tu ventana]
 sqlmcp-broker ◄──── 127.0.0.1 + HMAC ────► sqlmcp-server (MCP) ◄── stdio ──► Claude
- │ master password (oculta) → .kdbx → usuario/clave de SQL
+ │ bóveda (.kdbx + key file) → servidor, usuario, clave
  │ conecta a SQL Server y descarta las credenciales
  └ aprueba escrituras en esta ventana
 ```
 
 - **El broker** lo abres **tú** antes de abrir Claude, y es el único proceso que ve las credenciales.
-  Te pide la master password de KeePass, lee usuario y clave del `.kdbx`, se conecta y se queda conectado.
+  Abre la bóveda, se conecta y se queda conectado.
+- **La bóveda** es un `.kdbx` (formato KeePass) que se abre con un **key file**, sin contraseña que
+  escribir. Cada entrada es una conexión.
 - **El MCP** no tiene secretos: solo le reenvía queries al broker.
 - **El broker nunca revela las credenciales.** El protocolo no tiene ninguna operación que las devuelva,
-  ni la cadena de conexión ni la config de KeePass. Los errores de login solo salen en su ventana.
+  ni el servidor ni nada de la bóveda. Claude solo ve el nombre de cada conexión y su base de datos.
 - **Lecturas:** corren dentro de una transacción que **siempre** se revierte.
 - **Escrituras:** se aprueban en la ventana del broker.
 
@@ -20,35 +22,56 @@ sqlmcp-broker ◄──── 127.0.0.1 + HMAC ────► sqlmcp-server (MC
 
 ```
 SQLMCP-own/
-├─ sqlmcp/server.py            el MCP (lo que usa Claude)
-└─ broker/                     TODO lo del broker vive aquí adentro
-   ├─ sqlmcp_broker/           código
+├─ sqlmcp/server.py              el MCP (lo que usa Claude)
+└─ broker/                       TODO lo del broker vive aquí adentro
+   ├─ sqlmcp_broker/             código
    ├─ config/
-   │   ├─ broker.example.toml
-   │   └─ broker.toml          tu config (en .gitignore; sin secretos)
-   ├─ start-broker.ps1         lo abres tú
-   ├─ install-protected.ps1    modo protegido (opcional)
-   ├─ .python/  .venv/  .uv-cache/   se crean solos la primera vez (en .gitignore)
-   └─ pyproject.toml, uv.lock  dependencias del broker (pykeepass, pyodbc), con hashes
+   │   ├─ broker.example.toml    comportamiento (opcional): write_policy, max_rows…
+   │   └─ conexiones.example.toml  plantilla para importar conexiones con -From
+   ├─ start-broker.ps1           lo abres tú: arranca el broker o crea la bóveda
+   ├─ install-protected.ps1      modo protegido (opcional)
+   ├─ vault/                     bóveda INSEGURA, si la usas (en .gitignore)
+   ├─ .python/ .venv/ .uv-cache/ se crean solos la primera vez (en .gitignore)
+   └─ pyproject.toml, uv.lock    dependencias del broker (pykeepass, pyodbc), con hashes
 ```
 
 ## Instalación
 
 Necesitas [uv](https://docs.astral.sh/uv/) y el **ODBC Driver 18 for SQL Server**.
 
-1. **Config:**
-   ```powershell
-   cd C:\Projects\SQLMCP-own\broker\config
-   copy broker.example.toml broker.toml
-   notepad broker.toml        # ruta del .kdbx, servidor, base, nombre de la entrada
-   ```
-   Cada entrada del `.kdbx` usa sus campos estándar **UserName** y **Password**. En `keepass_entry` va
-   la ruta completa dentro del `.kdbx`: `Grupo/Subgrupo/Entrada`.
+### 1. Crear la bóveda
 
-2. **Registrar el MCP en Claude:**
-   ```powershell
-   claude mcp add --scope user sqlserver -- uv run --directory C:\Projects\SQLMCP-own sqlmcp-server
-   ```
+```powershell
+C:\Projects\SQLMCP-own\broker\start-broker.ps1 -NewVault -Secure
+```
+
+Se abre una ventana elevada que te pregunta los datos de cada conexión: nombre (`dev`, `prod`…),
+servidor, puerto, base, usuario y clave. También puedes pegar un connection string completo, en
+formato ODBC o ADO.NET. **La clave y el connection string se escriben ocultos y no tocan el disco.**
+Para agregar más conexiones después, corre el mismo comando.
+
+| | `-Secure` | `-Insecure` |
+|---|---|---|
+| Dónde | `C:\ProgramData\sqlmcp-vault\` | `broker\vault\` |
+| Quién puede leer la bóveda y el key file | solo SYSTEM y Administradores | cualquier proceso de tu usuario |
+| ¿Claude podría leerla? | **No** (corre sin elevar) | Sí, si se lo propone |
+
+**Importar desde un archivo** (opcional): copia `broker\config\conexiones.example.toml`, llénalo y corre
+```powershell
+C:\Projects\SQLMCP-own\broker\start-broker.ps1 -NewVault -Secure -From C:\ruta\conexiones.toml
+```
+El broker lo importa y después **lo sobrescribe con ceros y lo borra**. Mientras el archivo existe,
+cualquier proceso de tu usuario lo puede leer. Además, algunos editores, como el Notepad de Windows 11
+o VS Code, guardan copias en su caché dentro de tu perfil. Por eso la forma sin archivo es la recomendada.
+
+**Respaldo:** si pierdes el key file (`.keyx`), pierdes la bóveda, aunque basta con crearla de nuevo.
+KeePassXC puede abrirla: *Abrir base de datos* → sin contraseña → key file.
+
+### 2. Registrar el MCP en Claude
+
+```powershell
+claude mcp add --scope user sqlserver -- uv run --directory C:\Projects\SQLMCP-own sqlmcp-server
+```
 
 ## Uso diario
 
@@ -57,9 +80,14 @@ C:\Projects\SQLMCP-own\broker\start-broker.ps1     # pide UAC y abre la ventana 
 claude                                             # en tu ventana de siempre, cuando diga "Escuchando"
 ```
 
+- Sin opciones usa la bóveda segura si existe, y si no, la insegura. Para elegir: `-Secure` o `-Insecure`.
+- Por defecto conecta **todas** las conexiones de la bóveda. Para algunas: `-Connection dev` o
+  `-Connection dev,prod`. Claude elige entre las conectadas por nombre.
+- Varias bóvedas: `-NewVault -Secure -Vault clientes`, y después `start-broker.ps1 -Vault clientes`.
+
 La primera vez, `start-broker.ps1` descarga Python y las dependencias **dentro de `broker\`**, verificadas
-con los hashes de `uv.lock`. Después solo comprueba que estén al día. **Claude no debe ejecutar este
-script**: la master password se escribe en la ventana del broker, nunca en la de Claude.
+con los hashes de `uv.lock`. **Claude no debe ejecutar este script**: todo se escribe en la ventana del
+broker, nunca en la de Claude.
 
 ### Teclas en la ventana del broker
 
@@ -68,7 +96,7 @@ script**: la master password se escribe en la ventana del broker, nunca en la de
 | `t` | **Auto-aprobar escrituras** durante 30 min |
 | `c` | Auto-aprobar escrituras toda la sesión |
 | `r` | Revocar la auto-aprobación |
-| `k` | Reconectar perfiles caídos (vuelve a pedir la master password) |
+| `k` | Reconectar las conexiones caídas (vuelve a leer la bóveda) |
 | `l` | Estado de las conexiones |
 | `q` | Salir |
 
@@ -76,25 +104,26 @@ Cuando llega una escritura, el broker la muestra completa y pregunta
 `[s] Sí  [n] No  [t] Sí + 30 min  [c] Sí + toda la sesión`. Si no respondes en `confirm_timeout`, se rechaza.
 La auto-aprobación **solo** se activa desde el teclado del broker. Por diseño, Claude no puede activarla.
 
-Cada conexión tiene su `write_policy`:
-- `confirm` (default): pregunta cada escritura.
-- `trust`: aprueba siempre, útil para una base local de pruebas.
-- `deny`: solo lectura, y la tecla `t` no lo cambia.
+### Config del broker (opcional)
+
+`broker\config\broker.toml` (copia de `broker.example.toml`) ajusta el comportamiento, no las conexiones:
+- `write_policy` por conexión: `confirm` (default), `trust` (aprueba siempre) o `deny` (solo lectura);
+- `max_rows`, `query_timeout`, la conexión por defecto;
+- una **bóveda propia**, como un grupo exportado con KeeShare desde tu KeePassXC, en vez de la que crea `-NewVault`.
 
 ## Modo normal y modo protegido
 
-Claude corre con **tu mismo usuario de Windows**, así que puede modificar lo mismo que tú puedes modificar
-sin elevar, y eso incluye este repo.
+Hay dos cosas que proteger: **la bóveda** (dónde están las claves) y **el código del broker** (lo que las lee).
 
-| | **Modo normal** (default) | **Modo protegido** (opcional) |
+| | Código en el repo (normal) | Código en Program Files (protegido) |
 |---|---|---|
-| Dónde corre el broker | `broker\` dentro del repo | `C:\Program Files\sqlmcp-broker` |
-| Instalación | ninguna, `start-broker.ps1` y listo | `install-protected.ps1` como admin |
+| Instalación | ninguna | `install-protected.ps1` como admin |
 | El broker nunca revela las credenciales | ✅ | ✅ |
-| Las credenciales no quedan en archivos, variables ni la config de Claude | ✅ | ✅ |
 | Nadie sin elevar puede **modificar** el broker para que sí las revele | ❌ | ✅ |
 
-Al arrancar, el broker verifica en qué modo está y lo dice en pantalla.
+Con una bóveda **segura**, Claude no puede leer las claves directamente. Pero si el código está en modo
+normal, un agente podría modificar el broker para que, al correr elevado, las copie a otro lado.
+**Bóveda segura + código protegido** cierra las dos vías. Al arrancar, el broker dice en qué situación está.
 
 ### Por qué el modo protegido necesita Program Files
 
@@ -102,7 +131,7 @@ Proteger una carpeta no basta: también hay que proteger **todas las carpetas de
 dueño de la carpeta padre, como pasa con `C:\Users\tu`, `C:\Projects` o el repo, Windows te deja renombrar
 o borrar lo que tenga adentro, sin importar sus permisos. Un programa con tu usuario podría reemplazar el
 broker justo después de que se verificó. `Program Files` es la única ubicación que viene protegida de
-arriba abajo por defecto.
+arriba abajo por defecto. La bóveda segura no tiene este problema porque `C:\ProgramData` no es tuya.
 
 ### Activar el modo protegido
 
@@ -113,8 +142,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Projects\SQLMCP-own\broke
 
 **Qué instala.** Todo va dentro de `C:\Program Files\sqlmcp-broker`:
 - la carpeta `broker\` del **último commit** (`git archive`), no de los archivos sueltos;
-- `config\broker.toml`, que te muestra antes de copiarlo, porque la config decide a qué servidor se
-  mandan las credenciales;
+- la config, que te muestra antes de copiarla;
 - `bin\uv.exe`, una copia de tu uv;
 - `.python\` y `.venv\`, verificados con los hashes de `uv.lock`;
 - un acceso directo **sqlmcp broker** en el menú Inicio.
@@ -122,8 +150,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Projects\SQLMCP-own\broke
 **Qué no hace:** no crea servicios, tareas programadas ni arranque automático, y no toca el registro ni
 el PATH. El broker solo existe mientras tienes su ventana abierta y solo escucha en `127.0.0.1`.
 
-**Actualizar o cambiar la config:** usa la copia **instalada** del instalador, porque la del repo es
-editable sin elevar. Te muestra los commits nuevos de `broker\` para que los revises.
+**Actualizar o desinstalar:** usa la copia **instalada** del instalador, porque la del repo es editable
+sin elevar.
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\sqlmcp-broker\install-protected.ps1"              # código
 powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\sqlmcp-broker\install-protected.ps1" -ConfigOnly  # solo config
@@ -133,34 +161,23 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\sqlmcp-bro
 **Confianza inicial:** la **primera** instalación usa el instalador del repo y tu `uv.exe`, y los dos
 son editables sin elevar. Revísalos antes de esa primera vez.
 
-Con `require_protected = true` en la config, el broker se niega a pedir la master password fuera del modo
-protegido.
-
-## Protecciones aplicadas en los dos modos
+## Protecciones aplicadas siempre
 
 | Riesgo | Mitigación |
 |---|---|
 | Claude lee la memoria del broker | El broker corre **elevado**: un proceso sin elevar no puede abrir su memoria. |
-| Tu perfil de PowerShell corre junto a la master password | `start-broker.ps1` abre la ventana con `-NoProfile`. |
-| Variables de entorno de usuario (`PYTHONPATH`, `COMSPEC`, `UV_*`…) | Python corre con `-I` (aislado), el broker no usa `os.system` y el script limpia `UV_*`/`PYTHON*`. |
+| Tu perfil de PowerShell corre en la ventana elevada | `start-broker.ps1` abre la ventana con `-NoProfile`. |
+| Variables de entorno de usuario (`PYTHONPATH`, `COMSPEC`, `PROGRAMDATA`, `UV_*`…) | Python corre con `-I`, el broker no usa `os.system`, las rutas del sistema salen de la API de Windows y el script limpia `UV_*`/`PYTHON*`. |
 | Paquetes alterados | `uv sync --frozen --no-build` instala solo lo de `uv.lock`, con sus hashes y sin compilar nada. |
-| Master password visible en la lista de procesos | Con `pykeepass` no sale del proceso. Con `backend = "cli"` va por stdin. |
+| La bóveda segura queda con permisos débiles | Al arrancar, el broker verifica que solo administradores puedan leerla; si no, no la abre. |
 | Claude habla directo con el broker | Puede, con la clave de `%LOCALAPPDATA%\sqlmcp\broker.json`. Tiene el mismo poder que el MCP y las mismas reglas de aprobación. |
 
-**No cubierto:** procesos que ya son administradores y keyloggers. En Python los strings no se pueden
-sobrescribir en memoria: "descartar las credenciales" significa soltar las referencias.
-
-### backend = "cli" (opcional)
-
-Para usar `keepassxc-cli` en vez de `pykeepass`, el broker exige la firma de KeePassXC en el exe y que su
-carpeta solo sea modificable por administradores, porque sus DLLs no están firmadas. Una versión portable
-en tu perfil no pasa la verificación:
-```powershell
-robocopy C:\ruta\a\KeePassXC "C:\Program Files\sqlmcp-keepassxc" /E     # como administrador
-```
+**No cubierto:** procesos que ya son administradores, como cualquier programa que apruebes con UAC, y
+keyloggers. En Python los strings no se pueden sobrescribir en memoria: "descartar las credenciales"
+significa soltar las referencias.
 
 ## Desarrollo
 
 ```powershell
-uv run pytest        # no necesita SQL Server; los tests de KeePass usan keepassxc-cli si está
+uv run pytest        # no necesita SQL Server; un test usa keepassxc-cli, si está, para comprobar la compatibilidad
 ```
