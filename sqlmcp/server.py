@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import socket
+from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -11,6 +12,11 @@ from mcp.server.mcpserver.exceptions import ToolError
 from sqlmcp_broker import protocol
 
 CLIENT_TIMEOUT = 300  # una escritura puede esperar la confirmación humana
+START_SCRIPT = Path(__file__).resolve().parents[1] / "broker" / "start-broker.ps1"
+NOT_RUNNING = (
+    "El broker no está corriendo. Pídele al usuario que lo inicie en su propia terminal: "
+    f"{START_SCRIPT} (tú no debes ejecutarlo: pide datos en una ventana que no ves). Cuando diga \"Escuchando\", reintenta."
+)
 
 mcp = MCPServer(
     "sqlserver",
@@ -28,13 +34,16 @@ def _call(req: dict) -> dict:
     try:
         st = json.loads(protocol.state_file().read_text(encoding="utf-8"))
     except FileNotFoundError:
-        raise ToolError("El broker no está corriendo. Pídele al usuario que lo inicie (broker\start-broker.ps1).")
+        raise ToolError(NOT_RUNNING)
     try:
         with socket.create_connection(("127.0.0.1", int(st["port"])), timeout=10) as s:
             s.settimeout(CLIENT_TIMEOUT)
             protocol.client_handshake(s, bytes.fromhex(st["key"]))
             protocol.send_msg(s, req)
             resp = protocol.recv_msg(s)
+    except ConnectionRefusedError:
+        # quedó el archivo de una sesión anterior (p. ej. se cerró la ventana del broker)
+        raise ToolError(NOT_RUNNING)
     except (OSError, ConnectionError) as e:
         raise ToolError(f"No se pudo hablar con el broker ({e}). ¿Está corriendo?")
     if not resp.get("ok"):
@@ -50,7 +59,7 @@ def _exec(sql: str, connection: str | None, max_rows: int | None = None, params:
 
 @mcp.tool()
 def list_connections() -> str:
-    """Lista las conexiones configuradas en el broker (nombre, servidor, base, política de escritura,
+    """Lista las conexiones configuradas en el broker (nombre, base, política de escritura,
     estado) y si la auto-aprobación de escrituras está activa."""
     resp = _call({"op": "status"})
     resp.pop("ok", None)
