@@ -572,6 +572,26 @@ def _is_admin() -> bool:
         return False
 
 
+def list_vaults_cmd() -> None:
+    rows = vault.list_vaults(_is_admin())
+    print(_c("1", "Bóvedas de sqlmcp") + _c("90", f"  · registro: {vault.REGISTRY}"))
+    if not rows:
+        print(r"  (ninguna) Crea una con: broker\start-broker.ps1 -NewVault")
+        return
+    colors = {"ok": "32", "falta": "31", "no registrada": "33"}
+    for r in rows:
+        kind = "SEGURA  " if r.get("mode") == "secure" else "INSEGURA"
+        st = r.get("status", "")
+        print(f"  {r.get('name', '?'):<16} {kind}  {_c(colors.get(st, '90'), st)}")
+        print(_c("90", f"      {r.get('path', '')}"))
+        if r.get("connections"):
+            print(f"      conexiones: {', '.join(r['connections'])}")
+        if r.get("updated"):
+            print(_c("90", f"      actualizada: {r['updated']}"))
+    if any(r.get("status", "").startswith("sin verificar") for r in rows):
+        print(_c("33", "  Las bóvedas seguras solo se pueden verificar elevado (su carpeta no es legible sin elevar)."))
+
+
 def _relaunch_elevated_creating_secure(args: argparse.Namespace) -> None:
     """Abre start-broker.ps1 en una ventana ELEVADA que crea la bóveda segura y arranca el broker ahí."""
     script = BROKER_ROOT / "start-broker.ps1"
@@ -645,8 +665,13 @@ def new_vault(args: argparse.Namespace, then_start: bool = False) -> None:
         saved.append(spec.name)
         spec.user = spec.password = ""
     db.save()
+    all_names = [e.title for e in db.root_group.entries]
     del db
     info(_c("32", f"{'Bóveda creada' if created else 'Bóveda actualizada'}: {', '.join(saved) or '(sin cambios)'}"))
+    try:
+        vault.register(loc, args.vault or "sqlmcp", all_names)
+    except OSError as e:
+        info(_c("33", f"No se pudo actualizar el registro de bóvedas ({vault.REGISTRY}): {e}"))
     if src:
         vault.shred(src)
         info(_c("32", f"{src} sobrescrito con ceros y borrado."))
@@ -669,8 +694,13 @@ def main() -> None:
     ap.add_argument("--from", dest="import_file", help="con --new-vault: importar desde un .toml y borrarlo")
     ap.add_argument("--console", action="store_true", help="con --new-vault: preguntar en la consola en vez de la ventana")
     ap.add_argument("--create-if-missing", choices=["secure", "insecure"], help=argparse.SUPPRESS)
+    ap.add_argument("--list-vaults", action="store_true", help="lista las bóvedas (registro + disco) y sale")
     args = ap.parse_args()
     _enable_ansi()
+
+    if args.list_vaults:
+        list_vaults_cmd()
+        return
 
     if args.new_vault:
         new_vault(args)

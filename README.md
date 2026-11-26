@@ -99,6 +99,10 @@ claude                                             # en tu ventana de siempre, c
 - Por defecto conecta **todas** las conexiones de la bóveda. Para algunas: `-Connection dev` o
   `-Connection dev,prod`. Claude elige entre las conectadas por nombre.
 - Varias bóvedas: `-NewVault -Vault clientes`, y después `start-broker.ps1 -Vault clientes`.
+- **`start-broker.ps1 -ListVaults`** muestra qué bóvedas hay: nombre, segura o insegura, ruta, conexiones
+  y si siguen existiendo. Lee el registro `broker\config\vaults.json`, que el broker actualiza al crear
+  o modificar una bóveda (solo nombres, sin secretos), y lo compara con lo que hay en disco. Las seguras
+  solo se pueden verificar elevado, porque sin elevar no se puede ver dentro de su carpeta.
 
 La primera vez, `start-broker.ps1` descarga Python y las dependencias **dentro de `broker\`**, verificadas
 con los hashes de `uv.lock`. **Claude no debe ejecutar este script**: todo se escribe en la ventana del

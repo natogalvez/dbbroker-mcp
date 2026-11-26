@@ -265,3 +265,20 @@ def test_editor_connection_string_suelto_y_toml():
         editor.parse_editor_text(editor.TEMPLATE, "dev")
     with pytest.raises(ValueError, match="nombre de la conexión"):
         editor.parse_editor_text("Server=h;UID=u;PWD=p", "  ")
+
+
+def test_registro_de_bovedas(tmp_path, monkeypatch):
+    monkeypatch.setattr(vault, "REGISTRY", tmp_path / "vaults.json")
+    monkeypatch.setattr(vault, "vault_dir", lambda mode: tmp_path / mode)
+    ins = vault.VaultLocation(tmp_path / "insecure" / "a.kdbx", tmp_path / "insecure" / "a.keyx", "insecure")
+    db, _ = vault.open_or_create(ins)
+    db.save()
+    vault.register(ins, "a", ["dev", "prod"])
+    vault.register(vault.VaultLocation(tmp_path / "secure" / "s.kdbx", None, "secure"), "s", ["x"])
+    (tmp_path / "insecure" / "huerfana.kdbx").write_bytes(b"")  # en disco pero no registrada
+    rows = {r["name"]: r for r in vault.list_vaults(elevated=False)}
+    assert rows["a"]["status"] == "ok" and rows["a"]["connections"] == ["dev", "prod"]
+    assert rows["s"]["status"] == "falta"  # sin elevar y sin carpeta segura
+    assert rows["huerfana"]["status"] == "no registrada"
+    ins.kdbx.unlink()
+    assert {r["name"]: r for r in vault.list_vaults(elevated=False)}["a"]["status"] == "falta"

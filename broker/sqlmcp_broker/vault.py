@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import ctypes
 import getpass
+import json
 import os
 import re
 import secrets
 import subprocess
 import tomllib
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 BROKER_ROOT = Path(__file__).resolve().parent.parent
@@ -328,6 +330,58 @@ def read(loc: VaultLocation, password: str | None = None, names: list[str] | Non
         if missing:
             raise RuntimeError(f"la bóveda no tiene las conexiones: {', '.join(missing)}")
     return out
+
+
+# ---------------------------------------------------------------- registro de bóvedas
+# broker\config\vaults.json: solo informativo (nombre, modo, ruta, nombres de conexiones, fechas).
+# El broker NO lo usa para abrir bóvedas; si se altera, lo peor es un listado incorrecto.
+
+REGISTRY = BROKER_ROOT / "config" / "vaults.json"
+
+
+def load_registry() -> dict:
+    try:
+        return json.loads(REGISTRY.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"vaults": {}}
+
+
+def register(loc: VaultLocation, name: str, connections: list[str]) -> None:
+    reg = load_registry()
+    key = f"{loc.mode}:{name}"
+    now = datetime.now().isoformat(timespec="seconds")
+    entry = reg.setdefault("vaults", {}).get(key) or {"created": now}
+    entry.update(name=name, mode=loc.mode, path=str(loc.kdbx), connections=sorted(connections), updated=now)
+    reg["vaults"][key] = entry
+    REGISTRY.parent.mkdir(parents=True, exist_ok=True)
+    REGISTRY.write_text(json.dumps(reg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def list_vaults(elevated: bool) -> list[dict]:
+    """Registro + bóvedas encontradas en disco. `status`: ok | falta | sin verificar | no registrada."""
+    rows: dict[str, dict] = {}
+    for key, v in load_registry().get("vaults", {}).items():
+        rows[key] = dict(v)
+    found: dict[str, Path] = {}
+    for mode in ("insecure", "secure"):
+        d = vault_dir(mode)
+        if mode == "secure" and not elevated:
+            continue  # sin elevar no se puede ver dentro de la carpeta segura (es la idea)
+        try:
+            for f in d.glob("*.kdbx"):
+                found[f"{mode}:{f.stem}"] = f
+        except OSError:
+            pass
+    for key, row in rows.items():
+        if row.get("mode") == "secure" and not elevated:
+            row["status"] = "sin verificar (requiere elevar)" if vault_dir("secure").exists() else "falta"
+        else:
+            row["status"] = "ok" if key in found else "falta"
+    for key, f in found.items():
+        if key not in rows:
+            mode, name = key.split(":", 1)
+            rows[key] = {"name": name, "mode": mode, "path": str(f), "connections": [], "status": "no registrada"}
+    return sorted(rows.values(), key=lambda r: (r.get("mode", ""), r.get("name", "")))
 
 
 def shred(path: Path) -> None:

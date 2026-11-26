@@ -8,5 +8,6 @@ broker/.uv-cache/
 broker/bin/
 broker/vault/
 broker/config/conexiones.toml
+broker/config/vaults.json
 *.kdbx
 *.keyx

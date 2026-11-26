@@ -33,6 +33,8 @@
   Nombre de la bóveda (default: sqlmcp), para tener varias.
 .PARAMETER Connection
   Solo conectar estas conexiones (separadas por coma). Default: todas las de la bóveda.
+.PARAMETER ListVaults
+  Lista las bóvedas (registro en config\vaults.json + lo que haya en disco) y sale. Corre en esta ventana.
 .PARAMETER NoElevate
   Corre en esta misma ventana, sin elevar ni abrir otra (no puede usar la bóveda segura).
 .PARAMETER SetupOnly
@@ -46,6 +48,7 @@ param(
     [switch]$Console,
     [string]$Vault,
     [string]$Connection,
+    [switch]$ListVaults,
     [switch]$NoElevate,
     [switch]$SetupOnly,
     [switch]$CreateMissing,   # uso interno: si no hay bóveda, crearla sin preguntar (con -Secure/-Insecure)
@@ -57,6 +60,7 @@ $root = $PSScriptRoot
 $ps = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
 
 if ($Secure -and $Insecure) { throw 'Usa -Secure o -Insecure, no los dos.' }
+if ($ListVaults) { $NoElevate = [switch]$true }   # solo lectura del registro: en esta ventana, sin elevar
 if ($NewVault -and -not $Insecure) { $Secure = [switch]$true }   # -NewVault: segura por defecto
 if (-not $Secure -and -not $Insecure -and -not $Child) {
     # Sin -Secure/-Insecure: si no hay bóveda segura pero sí una insegura, no hace falta elevar.
@@ -135,5 +139,6 @@ if ($Connection) { $brokerArgs += @('--connection', $Connection) }
 if ($NewVault) { $brokerArgs += '--new-vault' }
 if ($From) { $brokerArgs += @('--from', $From) }
 if ($Console) { $brokerArgs += '--console' }
+if ($ListVaults) { $brokerArgs += '--list-vaults' }
 if ($CreateMissing) { $brokerArgs += @('--create-if-missing', $(if ($Insecure) { 'insecure' } else { 'secure' })) }
 & $py @brokerArgs
