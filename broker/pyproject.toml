@@ -1,9 +1,9 @@
 # Broker environment, separate from the MCP. start-broker.ps1 creates it in broker\.venv with its own
 # Python in broker\.python, so everything that touches the credentials stays inside this folder.
 [project]
-name = "sqlmcp-broker"
+name = "dbbroker"
 version = "0.2.0"
-description = "sqlmcp broker: holds the SQL Server connection; credentials never leave it."
+description = "dbbroker: holds the database connections; credentials never leave it."
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "pykeepass>=4.1",

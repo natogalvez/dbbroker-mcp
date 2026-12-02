@@ -1,23 +1,23 @@
 <#
 .SYNOPSIS
-  PROTECTED MODE (optional): copies the broker\ folder to C:\Program Files\sqlmcp-broker, where only
+  PROTECTED MODE (optional): copies the broker\ folder to C:\Program Files\dbbroker, where only
   administrators can write, so nothing that handles the credentials can be modified without elevation.
 
   Run it in a PowerShell AS ADMINISTRATOR:
 
-    powershell -NoProfile -ExecutionPolicy Bypass -File C:\Projects\SQLMCP-own\broker\install-protected.ps1
+    powershell -NoProfile -ExecutionPolicy Bypass -File C:\src\dbbroker-mcp\broker\install-protected.ps1
 
   To update later, use the installed copy (which nothing non-elevated can modify):
 
-    powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\sqlmcp-broker\install-protected.ps1"
+    powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\dbbroker\install-protected.ps1"
 
 .DESCRIPTION
-  What it installs (everything inside C:\Program Files\sqlmcp-broker):
+  What it installs (everything inside C:\Program Files\dbbroker):
     - the broker\ folder from the LAST COMMIT (git archive), not from the working tree
     - config\broker.toml (shown to you before it's copied)
     - bin\uv.exe (a copy of the current uv, so it no longer depends on the one in your profile)
     - .python\ and .venv\ (created by start-broker.ps1 with the hashes in uv.lock)
-    - a "sqlmcp broker" shortcut in the Start menu
+    - a "dbbroker" shortcut in the Start menu
   What it does NOT do: services, scheduled tasks, autostart, registry, PATH.
   Uninstall: delete that folder and the shortcut (or run with -Uninstall).
 .PARAMETER Repo
@@ -27,6 +27,7 @@
 .PARAMETER Uninstall
   Deletes the protected install and the shortcut.
 #>
+[CmdletBinding()]   # unknown parameters are an error instead of being silently ignored
 param(
     [string]$Repo,
     [switch]$ConfigOnly,
@@ -42,9 +43,9 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 Get-ChildItem env: | Where-Object { $_.Name -match '^(UV_|PYTHON|VIRTUAL_ENV|CONDA_|PIP_)' } |
     ForEach-Object { Remove-Item "env:$($_.Name)" }
 
-$dest = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'sqlmcp-broker'
+$dest = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'dbbroker'
 $ps = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
-$lnk = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'sqlmcp broker.lnk'
+$lnk = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'dbbroker.lnk'
 $stateFile = Join-Path $dest 'installed.json'
 $state = if (Test-Path $stateFile) { Get-Content $stateFile -Raw | ConvertFrom-Json } else { $null }
 
@@ -155,10 +156,10 @@ $sc = $shell.CreateShortcut($lnk)
 $sc.TargetPath = $ps
 $sc.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$dest\start-broker.ps1`""
 $sc.WorkingDirectory = $dest
-$sc.Description = 'Starts the sqlmcp broker in protected mode (asks for elevation)'
+$sc.Description = 'Starts the dbbroker in protected mode (asks for elevation)'
 $sc.Save()
 
 Write-Host ''
 Write-Host "Protected mode installed (commit $($head.Substring(0,7))) in $dest" -ForegroundColor Green
-Write-Host "Shortcut: Start menu -> 'sqlmcp broker'" -ForegroundColor Green
+Write-Host "Shortcut: Start menu -> 'dbbroker'" -ForegroundColor Green
 Invoke-Check

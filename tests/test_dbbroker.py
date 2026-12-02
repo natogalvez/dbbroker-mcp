@@ -11,7 +11,7 @@ import time
 import pyodbc
 import pytest
 
-from sqlmcp_broker import broker, protocol, sqlclass, vault  # noqa: E402
+from dbbroker import broker, protocol, sqlclass, vault  # noqa: E402
 
 # ---------------------------------------------------------------- classifier
 
@@ -87,7 +87,7 @@ class FakeConn:
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
-    from sqlmcp import server
+    from dbbroker_mcp import server
 
     log: list = []
     b = broker.Broker(
@@ -254,7 +254,7 @@ def test_shred_deletes(tmp_path):
 
 
 def test_editor_bare_connection_string_and_toml():
-    from sqlmcp_broker import editor
+    from dbbroker import editor
 
     t = editor.TEMPLATE + "Server=h,1500;Database=d;User Id=u;Password=p;TrustServerCertificate=yes\n"
     [s] = editor.parse_editor_text(t, "prod")
@@ -293,3 +293,85 @@ def test_vault_registry(tmp_path, monkeypatch):
     assert {r["name"]: r for r in vault.list_vaults(elevated=False)}["a"]["status"] == "missing"
     assert all("path" not in r for r in vault.list_vaults(elevated=False))
     assert "path" not in vault.REGISTRY.read_text()
+
+
+# ---------------------------------------------------------------- host:port, folder lock, migration, script params
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ("db.example.com:1433", ("db.example.com", 1433)),
+        ("db.example.com,1433", ("db.example.com", 1433)),
+        ("db.example.com, 1433", ("db.example.com", 1433)),
+        (r"srv\INSTANCE", (r"srv\INSTANCE", None)),
+        (r"srv\INSTANCE,1500", (r"srv\INSTANCE", 1500)),
+        ("::1", ("::1", None)),
+        ("fe80::1:1433", ("fe80::1:1433", None)),
+        ("host", ("host", None)),
+    ],
+)
+def test_split_server(raw, expected):
+    assert vault.split_server(raw) == expected
+
+
+def test_host_colon_port_in_connection_string_and_toml():
+    s = vault.parse_connection_string("x", "Server=tcp:db.example.com:1433;Database=d;User Id=u;Password=p")
+    assert (s.server, s.port) == ("db.example.com", 1433)
+    [t] = vault.parse_import("[connections.y]\nserver = 'db.example.com:1500'\nuser = 'u'\npassword = 'p'\n")
+    assert (t.server, t.port) == ("db.example.com", 1500)
+
+
+def _acl(path) -> str:
+    return subprocess.run(["icacls", str(path)], capture_output=True, text=True).stdout
+
+
+def test_set_security_replaces_the_whole_dacl(tmp_path):
+    d = tmp_path / "locked"
+    d.mkdir()
+    subprocess.run(["icacls", str(d), "/grant", "*S-1-1-0:(OI)(CI)R"], check=True, capture_output=True)  # Everyone
+    assert "Everyone" in _acl(d) or "S-1-1-0" in _acl(d)
+    # OW = owner rights, so the test (not elevated) keeps access to clean up; no O: → owner untouched
+    vault.set_security(d, "D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)")
+    acl = _acl(d)
+    assert "Everyone" not in acl and "S-1-1-0" not in acl
+    assert "(I)" not in acl.split("\n")[0]  # protected: nothing inherited
+
+
+def test_migrate_legacy_renames_default_vault(tmp_path, monkeypatch):
+    monkeypatch.setattr(vault, "REGISTRY", tmp_path / "vaults.json")
+    monkeypatch.setattr(vault, "vault_dir", lambda mode: tmp_path / mode)
+    monkeypatch.setattr(vault, "legacy_secure_dir", lambda: tmp_path / "legacy-secure")
+    ins = tmp_path / "insecure"
+    ins.mkdir()
+    (ins / "sqlmcp.kdbx").write_bytes(b"k")
+    (ins / "sqlmcp.keyx").write_bytes(b"x")
+    vault.register(vault.VaultLocation(ins / "sqlmcp.kdbx", None, "insecure"), "sqlmcp", ["dev"])
+    done = vault.migrate_legacy(elevated=False)
+    assert done and not (ins / "sqlmcp.kdbx").exists()
+    assert (ins / "default.kdbx").read_bytes() == b"k" and (ins / "default.keyx").read_bytes() == b"x"
+    reg = vault.load_registry()["vaults"]
+    assert "insecure:sqlmcp" not in reg and reg["insecure:default"]["connections"] == ["dev"]
+    assert vault.migrate_legacy(elevated=False) == []  # idempotent
+
+
+def test_migrate_legacy_never_overwrites(tmp_path, monkeypatch):
+    monkeypatch.setattr(vault, "REGISTRY", tmp_path / "vaults.json")
+    monkeypatch.setattr(vault, "vault_dir", lambda mode: tmp_path / mode)
+    monkeypatch.setattr(vault, "legacy_secure_dir", lambda: tmp_path / "legacy-secure")
+    ins = tmp_path / "insecure"
+    ins.mkdir()
+    (ins / "sqlmcp.kdbx").write_bytes(b"old")
+    (ins / "default.kdbx").write_bytes(b"new")
+    assert vault.migrate_legacy(elevated=False) == []
+    assert (ins / "default.kdbx").read_bytes() == b"new" and (ins / "sqlmcp.kdbx").exists()
+
+
+def test_start_broker_rejects_unknown_parameters():
+    script = vault.BROKER_ROOT / "start-broker.ps1"
+    r = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+         f"& '{script}' -Name clients -ListVaults"],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert r.returncode != 0 and "Name" in (r.stderr + r.stdout)

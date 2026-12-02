@@ -6,6 +6,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from sqlmcp_broker.broker import main  # noqa: E402
+from dbbroker.broker import main  # noqa: E402
 
 main()

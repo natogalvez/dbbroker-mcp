@@ -4,7 +4,7 @@ Each entry is one connection: title = connection name (dev, prod…), UserName/P
 and custom attributes for the rest (type, server, port, database, encryption…).
 
 Locations (-Secure / -Insecure):
-  secure   → C:\\ProgramData\\sqlmcp-vault  (only SYSTEM and Administrators can READ it; Claude can't)
+  secure   → C:\\ProgramData\\dbbroker-vault  (only SYSTEM and Administrators can READ it; Claude can't)
   insecure → broker\\vault                  (any process running as you can read it)
 """
 
@@ -24,6 +24,11 @@ from datetime import datetime
 from pathlib import Path
 
 BROKER_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_NAME = "default"
+SECURE_DIR_NAME = "dbbroker-vault"
+# Names used before the project was renamed (sqlmcp → dbbroker); migrate_legacy() moves them over.
+LEGACY_SECURE_DIR_NAME = "sqlmcp-vault"
+LEGACY_DEFAULT_NAME = "sqlmcp"
 SUPPORTED_TYPES = ("sqlserver",)
 _ATTRS = ("type", "auth", "server", "port", "database", "encrypt", "trust_server_certificate", "options")
 
@@ -38,7 +43,7 @@ def _common_appdata() -> Path:
 
 def vault_dir(mode: str) -> Path:
     if mode == "secure":
-        return _common_appdata() / "sqlmcp-vault"
+        return _common_appdata() / SECURE_DIR_NAME
     if mode == "insecure":
         return BROKER_ROOT / "vault"
     raise ValueError("vault mode: secure | insecure")
@@ -51,7 +56,7 @@ class VaultLocation:
     mode: str  # secure | insecure | custom
 
     @classmethod
-    def standard(cls, mode: str, name: str = "sqlmcp") -> VaultLocation:
+    def standard(cls, mode: str, name: str = DEFAULT_NAME) -> VaultLocation:
         if not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
             raise ValueError("the vault name may only contain letters, digits, _ . -")
         d = vault_dir(mode)
@@ -143,6 +148,14 @@ _RENAME = {"application intent": "ApplicationIntent", "applicationintent": "Appl
            "application name": "APP", "app": "APP", "failover partner": "Failover_Partner"}
 
 
+def split_server(v: str) -> tuple[str, int | None]:
+    """'host,1433' or 'host:1433' → ('host', 1433). Most tools write host:port, but SQL Server only
+    understands the comma. IPv6 addresses and srv\\INSTANCE are left alone."""
+    v = v.strip()
+    m = re.fullmatch(r"(.+),\s*(\d+)", v) or re.fullmatch(r"([^:\\]+):(\d+)", v)
+    return (m.group(1).strip(), int(m.group(2))) if m else (v, None)
+
+
 def parse_connection_string(name: str, cs: str) -> ConnSpec:
     """Accepts ODBC (SERVER=…;UID=…) or ADO.NET (Data Source=…;User Id=…) format."""
     spec = ConnSpec(name=name)
@@ -150,11 +163,8 @@ def parse_connection_string(name: str, cs: str) -> ConnSpec:
     for key, val in _split_conn_string(cs):
         k = key.lower()
         if k in ("server", "data source", "address", "addr", "network address"):
-            v = re.sub(r"^(tcp|np|lpc|admin):", "", val, flags=re.I)
-            if "," in v:
-                v, port = v.rsplit(",", 1)
-                spec.port = int(port)
-            spec.server = v
+            spec.server, port = split_server(re.sub(r"^(tcp|np|lpc|admin):", "", val, flags=re.I))
+            spec.port = port or spec.port
         elif k in ("database", "initial catalog"):
             spec.database = val
         elif k in ("uid", "user id", "user", "userid", "username"):
@@ -187,12 +197,13 @@ def parse_import(text: str) -> list[ConnSpec]:
             s = parse_connection_string(name, c["connection_string"])
             s.type = c.get("type", s.type)
         else:
+            server, port = split_server(str(c.get("server", "")))
             s = ConnSpec(
                 name=name,
                 type=c.get("type", "sqlserver"),
                 auth=c.get("auth", "sql"),
-                server=c.get("server", ""),
-                port=int(c["port"]) if c.get("port") else None,
+                server=server,
+                port=int(c["port"]) if c.get("port") else port,
                 database=c.get("database"),
                 encrypt=bool(c.get("encrypt", True)),
                 trust_server_certificate=bool(c.get("trust_server_certificate", False)),
@@ -252,23 +263,108 @@ def _sys32() -> Path:
     return Path(buf.value)
 
 
+# Owner Administrators; protected DACL (nothing inherited) with full control for SYSTEM and Administrators only,
+# inherited by everything inside.
+VAULT_DIR_SDDL = "O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+
+
+def set_security(path: Path, sddl: str) -> None:
+    """Replaces the owner (if the SDDL has O:) and the WHOLE DACL of `path` in one call: no ACE survives,
+    whoever it was for, and there is no moment with looser permissions in between."""
+    from ctypes import wintypes
+
+    adv = ctypes.WinDLL("advapi32", use_last_error=True)
+    adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
+    adv.GetSecurityDescriptorDacl.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(wintypes.BOOL), ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.BOOL)]
+    adv.GetSecurityDescriptorOwner.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.BOOL)]
+    adv.SetNamedSecurityInfoW.argtypes = [
+        wintypes.LPCWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    adv.SetNamedSecurityInfoW.restype = wintypes.DWORD
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.LocalFree.argtypes = [ctypes.c_void_p]
+
+    psd = ctypes.c_void_p()
+    if not adv.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, ctypes.byref(psd), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        present, defaulted = wintypes.BOOL(), wintypes.BOOL()
+        dacl, owner = ctypes.c_void_p(), ctypes.c_void_p()
+        if not adv.GetSecurityDescriptorDacl(psd, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        adv.GetSecurityDescriptorOwner(psd, ctypes.byref(owner), ctypes.byref(defaulted))
+        # DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION (+ OWNER_SECURITY_INFORMATION)
+        flags = 0x4 | 0x80000000 | (0x1 if owner.value else 0)
+        rc = adv.SetNamedSecurityInfoW(str(path), 1, flags, owner, None, dacl, None)  # 1 = SE_FILE_OBJECT
+        if rc:
+            raise ctypes.WinError(rc)
+    finally:
+        k32.LocalFree(psd)
+
+
 def protect_dir(d: Path) -> None:
-    """Folder that only SYSTEM and Administrators can read or write (requires elevation)."""
+    """Folder that only SYSTEM and Administrators can read or write (requires elevation).
+
+    Takes full control of the folder: its owner and permissions are REPLACED (not edited), so leftovers
+    such as an explicit entry for your user are wiped instead of making -NewVault fail."""
     d.mkdir(parents=True, exist_ok=True)
     icacls = str(_sys32() / "icacls.exe")
-    steps = [
-        [str(d), "/setowner", "*S-1-5-32-544", "/T", "/C", "/Q"],
-        # Folder only: applied with /T to a FILE, (OI)(CI) grants it nothing and leaves it with no permissions
-        # (not even an administrator could open the vault). Its contents inherit.
-        [str(d), "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", "/C", "/Q"],
-    ]
     if any(d.iterdir()):
-        # existing contents inherit from the folder again (this also repairs files left with no permissions)
-        steps.append([str(d / "*"), "/reset", "/T", "/C", "/Q"])
-    for args in steps:
-        r = subprocess.run([icacls, *args], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        r = subprocess.run([icacls, str(d / "*"), "/setowner", "*S-1-5-32-544", "/T", "/C", "/Q"],
+                           capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
         if r.returncode != 0:
             raise RuntimeError(f"icacls failed: {r.stdout.decode('utf-8', 'replace')}{r.stderr.decode('utf-8', 'replace')}")
+    set_security(d, VAULT_DIR_SDDL)
+    if any(d.iterdir()):
+        # existing contents drop their own entries and inherit from the folder again
+        # (this also repairs files left with no permissions)
+        r = subprocess.run([icacls, str(d / "*"), "/reset", "/T", "/C", "/Q"],
+                           capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        if r.returncode != 0:
+            raise RuntimeError(f"icacls failed: {r.stdout.decode('utf-8', 'replace')}{r.stderr.decode('utf-8', 'replace')}")
+
+
+def legacy_secure_dir() -> Path:
+    return _common_appdata() / LEGACY_SECURE_DIR_NAME
+
+
+def migrate_legacy(elevated: bool) -> list[str]:
+    """Moves vaults from before the rename (sqlmcp → dbbroker): the secure folder sqlmcp-vault → dbbroker-vault,
+    and the default vault sqlmcp.kdbx/.keyx → default.kdbx/.keyx. Returns what it did, for the broker window.
+    Without elevation it can't touch the secure folder (it returns nothing for it)."""
+    done: list[str] = []
+    old, new = legacy_secure_dir(), vault_dir("secure")
+    if elevated and old.exists():
+        if new.exists():
+            done.append(f"Both {old} and {new} exist: {old} was left as is. Move its vaults over by hand.")
+        else:
+            old.rename(new)
+            protect_dir(new)
+            done.append(f"Secure vault folder moved: {old} → {new}")
+    reg = load_registry()
+    reg_changed = False
+    for mode in ("insecure", "secure"):
+        if mode == "secure" and not elevated:
+            continue
+        d = vault_dir(mode)
+        src, dst = d / f"{LEGACY_DEFAULT_NAME}.kdbx", d / f"{DEFAULT_NAME}.kdbx"
+        if not src.exists() or dst.exists():
+            continue
+        src.rename(dst)
+        key_src = d / f"{LEGACY_DEFAULT_NAME}.keyx"
+        if key_src.exists():
+            key_src.rename(d / f"{DEFAULT_NAME}.keyx")
+        done.append(f"Vault '{LEGACY_DEFAULT_NAME}' ({mode}) renamed to '{DEFAULT_NAME}'.")
+        entry = reg.get("vaults", {}).pop(f"{mode}:{LEGACY_DEFAULT_NAME}", None)
+        if entry is not None:
+            entry["name"] = DEFAULT_NAME
+            reg["vaults"].setdefault(f"{mode}:{DEFAULT_NAME}", entry)
+            reg_changed = True
+    if reg_changed:
+        REGISTRY.write_text(json.dumps(reg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return done
 
 
 def open_or_create(loc: VaultLocation, password: str | None = None):
@@ -328,12 +424,13 @@ def read(loc: VaultLocation, password: str | None = None, names: list[str] | Non
                 continue
             p = e.custom_properties or {}
             port = p.get("port") or ""
+            server, server_port = split_server(p.get("server") or e.url or "")  # entries saved before host:port support
             out[e.title] = ConnSpec(
                 name=e.title,
                 type=p.get("type") or "sqlserver",
                 auth=p.get("auth") or "sql",
-                server=p.get("server") or e.url or "",
-                port=int(port) if port.isdigit() else None,
+                server=server,
+                port=int(port) if port.isdigit() else server_port,
                 database=p.get("database") or None,
                 encrypt=_truthy(p.get("encrypt", "yes")),
                 trust_server_certificate=_truthy(p.get("trust_server_certificate", "no")),

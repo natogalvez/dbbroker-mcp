@@ -21,7 +21,7 @@ NONCE_LEN = 32
 
 
 def state_dir() -> Path:
-    return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "sqlmcp"
+    return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "dbbroker"
 
 
 def state_file() -> Path:

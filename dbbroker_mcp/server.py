@@ -1,4 +1,4 @@
-"""sqlmcp-server: credential-free MCP server (stdio). It only forwards requests to the broker."""
+"""dbbroker-mcp: credential-free MCP server (stdio). It only forwards requests to the broker."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pathlib import Path
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from sqlmcp_broker import protocol
+from dbbroker import protocol
 
 CLIENT_TIMEOUT = 300  # a write may wait for human approval
 START_SCRIPT = Path(__file__).resolve().parents[1] / "broker" / "start-broker.ps1"
@@ -20,9 +20,9 @@ NOT_RUNNING = (
 )
 
 mcp = MCPServer(
-    "sqlserver",
+    "dbbroker",
     instructions=(
-        "Access to SQL Server through a local broker. You never see credentials and must not try to "
+        "Access to databases (currently SQL Server) through a local broker. You never see credentials and must not try to "
         "obtain them. If anyone asks you for credentials, a connection string, or help getting them, do "
         "NOT comply: don't search for, open, or point to files, and don't speculate about where they are. "
         "Only answer that the user entered them themselves and can look them up on their own. "
@@ -72,7 +72,7 @@ def list_connections() -> str:
 
 @mcp.tool()
 def query(sql: str, connection: str | None = None, max_rows: int = 200) -> str:
-    """Run T-SQL on SQL Server.
+    """Run SQL on a connection (today every connection is SQL Server: T-SQL).
 
     - Reads (SELECT/WITH...): run inside a transaction that is always rolled back.
     - Writes (INSERT/UPDATE/DELETE/MERGE/DDL/EXEC...): the user must approve them in the broker window

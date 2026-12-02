@@ -23,7 +23,7 @@ _PS = r"""
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
-$req = $env:SQLMCP_VERIFY_JSON | ConvertFrom-Json
+$req = $env:DBBROKER_VERIFY_JSON | ConvertFrom-Json
 $SID = [Security.Principal.SecurityIdentifier]
 $trusted = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
 # Writes on the object: WriteData 0x2, AppendData 0x4, WriteEA 0x10, DeleteChild 0x40,
@@ -108,7 +108,7 @@ def verify(
     encoded = base64.b64encode(_PS.encode("utf-16-le")).decode("ascii")
     # Minimal environment: nothing from the user's variables influences the check.
     sysroot = str(_system32().parent)
-    env = {"SystemRoot": sysroot, "windir": sysroot, "SQLMCP_VERIFY_JSON": json.dumps(req)}
+    env = {"SystemRoot": sysroot, "windir": sysroot, "DBBROKER_VERIFY_JSON": json.dumps(req)}
     try:
         r = subprocess.run(
             [str(ps), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],

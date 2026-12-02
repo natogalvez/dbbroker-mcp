@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Starts the sqlmcp broker, or creates its vault. YOU run it, before opening Claude. Claude must not
+  Starts the dbbroker, or creates its vault. YOU run it, before opening Claude. Claude must not
   run it: connection details are typed into the broker window, never into Claude's.
 
   Everything stays inside this folder: Python (.python), dependencies (.venv), uv cache (.uv-cache),
@@ -14,23 +14,25 @@
   If there is no vault yet, it offers to create one right there and then starts.
 
 .EXAMPLE
-  .\start-broker.ps1 -NewVault                  # SECURE vault in C:\ProgramData\sqlmcp-vault (editor window)
+  .\start-broker.ps1 -NewVault                  # SECURE vault in C:\ProgramData\dbbroker-vault (editor window)
   .\start-broker.ps1 -NewVault -Insecure        # vault in broker\vault, not elevated
   .\start-broker.ps1 -NewVault -From C:\path\connections.toml   # imports and DELETES the file
   .\start-broker.ps1                            # starts with the secure vault if it exists, otherwise the insecure one
   .\start-broker.ps1 -Connection dev            # only the "dev" connection
+  .\start-broker.ps1 -NewVault -VaultName clients   # a second vault called "clients"
+  .\start-broker.ps1 -VaultName clients         # start with that vault
 .PARAMETER NewVault
   Creates the vault or adds connections to it. Default: secure.
 .PARAMETER Secure
-  Vault in C:\ProgramData\sqlmcp-vault: only SYSTEM and Administrators can read it. Requires elevation.
+  Vault in C:\ProgramData\dbbroker-vault: only SYSTEM and Administrators can read it. Requires elevation.
 .PARAMETER Insecure
   Vault in broker\vault: any process running as you can read it. Runs without elevation.
 .PARAMETER From
   With -NewVault: imports the connections from a .toml file, then overwrites and deletes it.
 .PARAMETER Console
   With -NewVault: asks for the data in the console (password hidden) instead of opening the editor window.
-.PARAMETER Vault
-  Vault name (default: sqlmcp), to have several.
+.PARAMETER VaultName
+  Vault name (default: default), to have several. Used both to create it (-NewVault) and to start it.
 .PARAMETER Connection
   Only connect these connections (comma-separated). Default: all connections in the vault.
 .PARAMETER ListVaults
@@ -40,13 +42,14 @@
 .PARAMETER SetupOnly
   Only prepares/updates the environment and exits.
 #>
+[CmdletBinding()]   # unknown parameters (e.g. -Name) are an error instead of being silently ignored
 param(
     [switch]$NewVault,
     [switch]$Secure,
     [switch]$Insecure,
     [string]$From,
     [switch]$Console,
-    [string]$Vault,
+    [string]$VaultName,
     [string]$Connection,
     [switch]$ListVaults,
     [switch]$NoElevate,
@@ -65,9 +68,12 @@ if ($NewVault -and -not $Insecure) { $Secure = [switch]$true }   # -NewVault: se
 if (-not $Secure -and -not $Insecure -and -not $Child) {
     # Without -Secure/-Insecure: if there's no secure vault but there is an insecure one, no need to elevate.
     # (Without elevation you can't see INSIDE the secure folder, but you can see whether it exists.)
-    $vname = if ($Vault) { $Vault } else { 'sqlmcp' }
-    $secureDir = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'sqlmcp-vault'
-    if (-not (Test-Path $secureDir) -and (Test-Path (Join-Path $root "vault\$vname.kdbx"))) { $Insecure = [switch]$true }
+    $vname = if ($VaultName) { $VaultName } else { 'default' }
+    $programData = [Environment]::GetFolderPath('CommonApplicationData')
+    $secureDir = Join-Path $programData 'dbbroker-vault'
+    $legacyDir = Join-Path $programData 'sqlmcp-vault'   # before the rename; the broker moves it over
+    $hasInsecure = (Test-Path (Join-Path $root "vault\$vname.kdbx")) -or ((-not $VaultName) -and (Test-Path (Join-Path $root 'vault\sqlmcp.kdbx')))
+    if (-not (Test-Path $secureDir) -and -not (Test-Path $legacyDir) -and $hasInsecure) { $Insecure = [switch]$true }
 }
 if ($Secure -and $NoElevate) { throw 'The secure vault requires elevation: remove -NoElevate (or use -Insecure).' }
 if ($Console -and -not $NewVault) { throw '-Console is only used with -NewVault.' }
@@ -81,7 +87,7 @@ if (-not $NoElevate -and -not $Child) {
     foreach ($sw in 'NewVault', 'Secure', 'Insecure', 'Console', 'SetupOnly', 'CreateMissing') {
         if ((Get-Variable $sw).Value) { $argList += " -$sw" }
     }
-    foreach ($opt in 'From', 'Vault', 'Connection') {
+    foreach ($opt in 'From', 'VaultName', 'Connection') {
         $v = (Get-Variable $opt).Value
         if ($v) { $argList += " -$opt `"$v`"" }
     }
@@ -97,7 +103,7 @@ if (-not $NoElevate -and -not $Child) {
     return
 }
 
-$Host.UI.RawUI.WindowTitle = 'sqlmcp-broker'
+$Host.UI.RawUI.WindowTitle = 'dbbroker'
 
 # User variables that could redirect uv or Python: out. Everything uv-related stays in this folder.
 Get-ChildItem env: | Where-Object { $_.Name -match '^(UV_|PYTHON|VIRTUAL_ENV|CONDA_|PIP_)' } |
@@ -134,7 +140,7 @@ $py = Join-Path $root '.venv\Scripts\python.exe'
 $brokerArgs = @('-I', (Join-Path $root 'run_broker.py'))
 if ($Secure) { $brokerArgs += @('--vault-mode', 'secure') }
 if ($Insecure) { $brokerArgs += @('--vault-mode', 'insecure') }
-if ($Vault) { $brokerArgs += @('--vault', $Vault) }
+if ($VaultName) { $brokerArgs += @('--vault-name', $VaultName) }
 if ($Connection) { $brokerArgs += @('--connection', $Connection) }
 if ($NewVault) { $brokerArgs += '--new-vault' }
 if ($From) { $brokerArgs += @('--from', $From) }

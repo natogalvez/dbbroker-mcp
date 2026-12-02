@@ -1,4 +1,4 @@
-"""sqlmcp-broker: holds the SQL Server connections. Credentials never leave it.
+"""dbbroker: holds the database connections. Credentials never leave it.
 
 YOU start it (start-broker.ps1), in its own elevated window, BEFORE opening Claude.
 It opens the vault (.kdbx + key file), connects each connection, and discards the credentials.
@@ -152,7 +152,7 @@ class Profile:
         parts += [
             f"Encrypt={'yes' if self.encrypt else 'no'}",
             f"TrustServerCertificate={'yes' if self.trust_cert else 'no'}",
-            "APP=sqlmcp-broker",
+            "APP=dbbroker",
         ]
         if self.options:
             parts += [f"{k}={_odbc(v)}" for k, v in vault._split_conn_string(self.options)]
@@ -283,7 +283,7 @@ class Broker:
             kf = self.vault_cfg.get("key_file")
             return vault.VaultLocation(Path(self.vault_cfg["path"]), Path(kf) if kf else None, "custom")
         mode = mode or self.vault_cfg.get("mode") or "auto"
-        name = name or self.vault_cfg.get("name") or "sqlmcp"
+        name = name or self.vault_cfg.get("name") or vault.DEFAULT_NAME
         if mode == "auto":
             secure = vault.VaultLocation.standard("secure", name)
             insecure = vault.VaultLocation.standard("insecure", name)
@@ -296,7 +296,7 @@ class Broker:
             # Without elevation you can't see inside the secure folder (that's the point), only whether it exists.
             if insecure.kdbx.exists():
                 return insecure
-            if secure.kdbx.parent.exists():
+            if secure.kdbx.parent.exists() or vault.legacy_secure_dir().exists():
                 raise SystemExit(r"There is a secure vault and the broker is not running elevated: use broker\start-broker.ps1 (without -NoElevate).")
             raise VaultMissing(insecure)
         loc = vault.VaultLocation.standard(mode, name)
@@ -519,7 +519,12 @@ class Broker:
         sf = protocol.state_file()
         sf.parent.mkdir(parents=True, exist_ok=True)
         sf.write_text(json.dumps({"port": port, "key": key.hex(), "pid": os.getpid()}), encoding="utf-8")
-        info(f"Listening on 127.0.0.1:{port}. You can open Claude now.")
+        up = [n for n, pr in self.profiles.items() if pr.conn]
+        if up:
+            info(f"Listening on 127.0.0.1:{port}. You can open Claude now.")
+        else:
+            info(_c("31;1", f"Listening on 127.0.0.1:{port}, but NO connection is up: Claude will have nothing to query."))
+            print(_c("31", "  Fix the cause above and press [c] to retry, or [q] to quit."), flush=True)
         self.help()
         try:
             while self.running:
@@ -572,9 +577,19 @@ def _is_admin() -> bool:
         return False
 
 
+def _migrate_legacy() -> None:
+    """Vaults from before the rename (sqlmcp → dbbroker) move to the new names."""
+    try:
+        for msg in vault.migrate_legacy(_is_admin()):
+            info(_c("33", msg))
+    except Exception as e:  # noqa: BLE001
+        info(_c("31", f"Could not migrate the vaults from the old sqlmcp names: {e}"))
+
+
 def list_vaults_cmd() -> None:
+    _migrate_legacy()
     rows = vault.list_vaults(_is_admin())
-    print(_c("1", "sqlmcp vaults") + _c("90", f"  · registry: {vault.REGISTRY}"))
+    print(_c("1", "dbbroker vaults") + _c("90", f"  · registry: {vault.REGISTRY}"))
     if not rows:
         print(r"  (none) Create one with: broker\start-broker.ps1 -NewVault")
         return
@@ -596,8 +611,8 @@ def _relaunch_elevated_creating_secure(args: argparse.Namespace) -> None:
     script = BROKER_ROOT / "start-broker.ps1"
     ps = integrity._system32() / "WindowsPowerShell" / "v1.0" / "powershell.exe"
     params = f'-NoProfile -ExecutionPolicy Bypass -NoExit -File "{script}" -Child -Secure -CreateMissing'
-    if args.vault:
-        params += f' -Vault "{args.vault}"'
+    if args.vault_name:
+        params += f' -VaultName "{args.vault_name}"'
     if args.connection:
         params += f' -Connection "{args.connection}"'
     rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", str(ps), params, str(BROKER_ROOT), 1)
@@ -617,8 +632,9 @@ def new_vault(args: argparse.Namespace, then_start: bool = False) -> None:
     mode = args.vault_mode if args.vault_mode in ("secure", "insecure") else "secure"
     if mode == "secure" and not _is_admin():
         sys.exit(r"The secure vault requires elevation: use broker\start-broker.ps1 (without -NoElevate).")
-    loc = vault.VaultLocation.standard(mode, args.vault or "sqlmcp")
-    print(_c("1", "sqlmcp · new vault") + _c("90", f"  · {loc.kdbx}"))
+    _migrate_legacy()
+    loc = vault.VaultLocation.standard(mode, args.vault_name or vault.DEFAULT_NAME)
+    print(_c("1", "dbbroker · new vault") + _c("90", f"  · {loc.kdbx}"))
     if mode == "secure":
         vault.protect_dir(loc.kdbx.parent)
         problems = integrity.verify(secrets=[loc.kdbx.parent])
@@ -677,7 +693,7 @@ def new_vault(args: argparse.Namespace, then_start: bool = False) -> None:
     del db
     info(_c("32", f"{'Vault created' if created else 'Vault updated'}: {', '.join(saved) or '(no changes)'}"))
     try:
-        vault.register(loc, args.vault or "sqlmcp", all_names)
+        vault.register(loc, args.vault_name or vault.DEFAULT_NAME, all_names)
     except OSError as e:
         info(_c("33", f"Could not update the vault registry ({vault.REGISTRY}): {e}"))
     if src:
@@ -688,15 +704,15 @@ def new_vault(args: argparse.Namespace, then_start: bool = False) -> None:
     if not then_start:
         flag = "" if mode == "secure" else " -Insecure"
         print(f"\nStart the broker with: broker\\start-broker.ps1{flag}"
-              + (f" -Vault {args.vault}" if args.vault else ""))
+              + (f" -VaultName {args.vault_name}" if args.vault_name else ""))
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="SQL Server connection broker for sqlmcp.")
+    ap = argparse.ArgumentParser(description="dbbroker: database connection broker for dbbroker-mcp.")
     ap.add_argument("-c", "--config", type=Path, default=DEFAULT_CONFIG, help=f"default: {DEFAULT_CONFIG}")
     ap.add_argument("--check", action="store_true", help="only check the installation and exit (0 = protected)")
     ap.add_argument("--vault-mode", choices=["auto", "secure", "insecure"], help="which vault to use (default: auto)")
-    ap.add_argument("--vault", help="vault name (default: sqlmcp)")
+    ap.add_argument("--vault-name", help=f"vault name (default: {vault.DEFAULT_NAME})")
     ap.add_argument("--connection", help="only these connections, comma-separated (default: all)")
     ap.add_argument("--new-vault", action="store_true", help="create the vault or add connections to it")
     ap.add_argument("--from", dest="import_file", help="with --new-vault: import from a .toml and delete it")
@@ -721,7 +737,7 @@ def main() -> None:
             cfg = tomllib.load(f)
     broker = Broker(cfg)
     broker.config_path = config if config.exists() else None
-    print(_c("1", "sqlmcp-broker") + _c("90", f"  · config: {config if config.exists() else '(no config, using defaults)'}"))
+    print(_c("1", "dbbroker") + _c("90", f"  · config: {config if config.exists() else '(no config, using defaults)'}"))
     if args.check:
         broker.report_installation(verbose=True)
         sys.exit(0 if broker.secure else 1)
@@ -730,8 +746,9 @@ def main() -> None:
     else:
         info(_c("33", "Running NOT elevated: another process of yours could read this one's memory."))
     broker.report_installation()
+    _migrate_legacy()
     try:
-        broker.location = broker.resolve_vault(args.vault_mode, args.vault)
+        broker.location = broker.resolve_vault(args.vault_mode, args.vault_name)
     except VaultMissing:
         if args.create_if_missing:
             mode = args.create_if_missing
@@ -750,7 +767,7 @@ def main() -> None:
             return
         args.vault_mode = mode
         new_vault(args, then_start=True)
-        broker.location = broker.resolve_vault(mode, args.vault)
+        broker.location = broker.resolve_vault(mode, args.vault_name)
     if args.connection:
         broker.only = [c.strip() for c in args.connection.split(",") if c.strip()]
     if broker.check_vault():

@@ -86,7 +86,7 @@ def clipboard_history_enabled() -> bool:
         return False
 
 
-def edit_connections(title: str = "sqlmcp · new connection", _autofill: tuple[str, str] | None = None) -> list[vault.ConnSpec] | None:
+def edit_connections(title: str = "dbbroker · new connection", _autofill: tuple[str, str] | None = None) -> list[vault.ConnSpec] | None:
     """Opens the window. Returns the connections, or None if cancelled. `_autofill` (name, text) is for tests."""
     import tkinter as tk
     from tkinter import font

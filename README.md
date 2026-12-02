@@ -1,10 +1,15 @@
-# sqlmcp: a SQL Server MCP that keeps credentials out of sight
+# dbbroker-mcp
+
+Let AI agents query your databases without ever seeing a password. A local broker holds the credentials
+in an admin-only vault; the MCP only gets query results. Writes need your approval.
+
+**Supported today:** SQL Server (Windows). **Next:** PostgreSQL, with a per-engine adapter design.
 
 ```
-[broker window: elevated, -NoProfile]           [your window]
-sqlmcp-broker ◄──── 127.0.0.1 + HMAC ────► sqlmcp-server (MCP) ◄── stdio ──► Claude
+[broker window: elevated, -NoProfile]       [your window]
+dbbroker ◄──── 127.0.0.1 + HMAC ────► dbbroker-mcp (MCP) ◄── stdio ──► Claude
  │ vault (.kdbx + key file) → server, user, password
- │ connects to SQL Server and discards the credentials
+ │ connects to the database and discards the credentials
  └ approves writes in this window
 ```
 
@@ -21,10 +26,10 @@ sqlmcp-broker ◄──── 127.0.0.1 + HMAC ────► sqlmcp-server (MC
 ## Layout
 
 ```
-SQLMCP-own/
-├─ sqlmcp/server.py              the MCP (what Claude uses)
+dbbroker-mcp/
+├─ dbbroker_mcp/server.py        the MCP (what Claude uses)
 └─ broker/                       EVERYTHING broker-related lives in here
-   ├─ sqlmcp_broker/             code
+   ├─ dbbroker/                  code
    ├─ config/
    │   ├─ broker.example.toml    behavior (optional): write_policy, max_rows…
    │   └─ connections.example.toml  template for importing connections with -From
@@ -37,13 +42,14 @@ SQLMCP-own/
 
 ## Setup
 
-You need [uv](https://docs.astral.sh/uv/) and the **ODBC Driver 18 for SQL Server**.
+You need Windows, [uv](https://docs.astral.sh/uv/) and the **ODBC Driver 18 for SQL Server**. The examples
+assume the repo is cloned at `C:\src\dbbroker-mcp`; adjust the path to yours.
 
 ### 1. Create the vault
 
 ```powershell
-C:\Projects\SQLMCP-own\broker\start-broker.ps1 -NewVault              # secure (default): UAC prompt
-C:\Projects\SQLMCP-own\broker\start-broker.ps1 -NewVault -Insecure    # insecure: not elevated
+C:\src\dbbroker-mcp\broker\start-broker.ps1 -NewVault              # secure (default): UAC prompt
+C:\src\dbbroker-mcp\broker\start-broker.ps1 -NewVault -Insecure    # insecure: not elevated
 ```
 
 You can skip this step: the first time you start the broker without a vault, it offers to create one
@@ -53,7 +59,8 @@ A **broker editor window** opens. It works like Notepad. In it you can:
 - **paste a connection string** as is (ODBC or ADO.NET) and give it a name (`dev`, `prod`…); or
 - fill in one or more connections using the template (server, port, database, user, password…).
 
-Press **Save** (or Ctrl+S) and you're done. What you type **goes from the window into the vault without
+Press **Save** (or Ctrl+S) and you're done. The server can be written `host,1433` or `host:1433`; the broker
+converts the second form, which SQL Server itself doesn't understand. What you type **goes from the window into the vault without
 touching the disk**: there is no file to delete, and nothing is left in a cache the way the Windows 11
 Notepad does. The window runs elevated, so a non-elevated program can't read its contents. When it
 closes, **the clipboard is cleared**. If clipboard history (Win+V) is on, the broker reminds you to clear
@@ -65,14 +72,14 @@ the password hidden.
 
 | | Secure (default) | `-Insecure` |
 |---|---|---|
-| Where | `C:\ProgramData\sqlmcp-vault\` | `broker\vault\` |
+| Where | `C:\ProgramData\dbbroker-vault\` | `broker\vault\` |
 | Who can read the vault and key file | only SYSTEM and Administrators | any process running as you |
 | Could Claude read it? | **No** (it runs non-elevated) | Yes, if it tried |
 | The broker runs | elevated (UAC) | non-elevated: elevating adds nothing if the vault is already readable |
 
 **Importing from a file** (optional): copy `broker\config\connections.example.toml`, fill it in, and run
 ```powershell
-C:\Projects\SQLMCP-own\broker\start-broker.ps1 -NewVault -From C:\path\connections.toml
+C:\src\dbbroker-mcp\broker\start-broker.ps1 -NewVault -From C:\path\connections.toml
 ```
 The broker imports it and then **overwrites it with zeros and deletes it**. While the file exists, any
 process running as you can read it. Also, some editors, like the Windows 11 Notepad or VS Code, keep
@@ -84,7 +91,7 @@ KeePassXC can open it: *Open database* → no password → key file.
 ### 2. Register the MCP with Claude
 
 ```powershell
-claude mcp add --scope user sqlserver '--' uv run --directory C:\Projects\SQLMCP-own sqlmcp-server
+claude mcp add --scope user dbbroker '--' uv run --directory C:\src\dbbroker-mcp dbbroker-mcp
 ```
 In PowerShell, the `--` must be **quoted**. Otherwise PowerShell swallows it and `claude` treats
 `--directory` as one of its own options (`error: unknown option '--directory'`).
@@ -92,7 +99,7 @@ In PowerShell, the `--` must be **quoted**. Otherwise PowerShell swallows it and
 ## Daily use
 
 ```powershell
-C:\Projects\SQLMCP-own\broker\start-broker.ps1     # opens the broker window
+C:\src\dbbroker-mcp\broker\start-broker.ps1     # opens the broker window
 claude                                             # in your usual window, once it says "Listening"
 ```
 
@@ -100,8 +107,9 @@ claude                                             # in your usual window, once 
   (non-elevated). To force one: `-Secure` or `-Insecure`.
 - By default it connects **all** connections in the vault. For only some: `-Connection dev` or
   `-Connection dev,prod`. Claude picks among the connected ones by name.
-- Several vaults: `-NewVault -Vault clients`, then `start-broker.ps1 -Vault clients`. Without `-Vault`
-  the vault is called `sqlmcp`.
+- Several vaults: `-NewVault -VaultName clients` to create one, then `start-broker.ps1 -VaultName clients`
+  to use it. Without `-VaultName` the vault is called `default`. A parameter the script doesn't know (such
+  as `-Name`) is an error, so a typo can't silently land your connections in the wrong vault.
 - **`start-broker.ps1 -ListVaults`** shows which vaults exist: name, secure or insecure, connections, and
   whether they still exist. It reads the registry `broker\config\vaults.json`, which the broker updates
   whenever it creates or changes a vault (names only, no secrets), and checks it against what's on disk.
@@ -163,15 +171,15 @@ doesn't have this problem because `C:\ProgramData` isn't yours.
 
 ```powershell
 # PowerShell AS ADMINISTRATOR
-powershell -NoProfile -ExecutionPolicy Bypass -File C:\Projects\SQLMCP-own\broker\install-protected.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\src\dbbroker-mcp\broker\install-protected.ps1
 ```
 
-**What it installs.** Everything goes into `C:\Program Files\sqlmcp-broker`:
+**What it installs.** Everything goes into `C:\Program Files\dbbroker`:
 - the `broker\` folder from the **last commit** (`git archive`), not from loose files;
 - the config, which it shows you before copying;
 - `bin\uv.exe`, a copy of your uv;
 - `.python\` and `.venv\`, verified against the hashes in `uv.lock`;
-- a **sqlmcp broker** shortcut in the Start menu.
+- a **dbbroker** shortcut in the Start menu.
 
 **What it doesn't do:** it creates no services, scheduled tasks, or autostart, and it doesn't touch the
 registry or PATH. The broker exists only while its window is open, and it only listens on `127.0.0.1`.
@@ -179,9 +187,9 @@ registry or PATH. The broker exists only while its window is open, and it only l
 **Updating or uninstalling:** use the **installed** copy of the installer, because the repo copy can be
 edited without elevation.
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\sqlmcp-broker\install-protected.ps1"              # code
-powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\sqlmcp-broker\install-protected.ps1" -ConfigOnly  # config only
-powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\sqlmcp-broker\install-protected.ps1" -Uninstall   # uninstall
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\dbbroker\install-protected.ps1"              # code
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\dbbroker\install-protected.ps1" -ConfigOnly  # config only
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\dbbroker\install-protected.ps1" -Uninstall   # uninstall
 ```
 
 **Initial trust:** the **first** install uses the repo's installer and your `uv.exe`, and both can be
@@ -196,7 +204,7 @@ edited without elevation. Review them before that first run.
 | User environment variables (`PYTHONPATH`, `COMSPEC`, `PROGRAMDATA`, `UV_*`…) | Python runs with `-I`, the broker doesn't use `os.system`, system paths come from the Windows API, and the script clears `UV_*`/`PYTHON*`. |
 | Tampered packages | `uv sync --frozen --no-build` installs only what's in `uv.lock`, with its hashes and without building anything. |
 | The secure vault ends up with weak permissions | On startup, the broker checks that only administrators can read it; otherwise it won't open it. |
-| Claude talks to the broker directly | It can, with the key in `%LOCALAPPDATA%\sqlmcp\broker.json`. It gets the same power as the MCP and the same approval rules. |
+| Claude talks to the broker directly | It can, with the key in `%LOCALAPPDATA%\dbbroker\broker.json`. It gets the same power as the MCP and the same approval rules. |
 
 **Not covered:** processes that are already administrators, such as any program you approve through UAC,
 and keyloggers. In Python, strings can't be overwritten in memory: "discarding the credentials" means
@@ -228,8 +236,25 @@ To change the broker with Claude's help, you have to remove the rules by hand an
   takes precedence over everything else (on Windows, `C:\Program Files\ClaudeCode\`; check the path in the
   Claude Code documentation).
 
+## Upgrading from sqlmcp
+
+This project used to be called **sqlmcp**. The first time the new broker runs elevated, it moves the secure
+vault folder `C:\ProgramData\sqlmcp-vault` to `C:\ProgramData\dbbroker-vault` and takes full control of its
+permissions again; a vault called `sqlmcp` is renamed to `default`. It never overwrites: if both exist, it
+tells you and leaves the old one alone. Re-register the MCP under its new name:
+```powershell
+claude mcp remove sqlserver
+claude mcp add --scope user dbbroker '--' uv run --directory C:\src\dbbroker-mcp dbbroker-mcp
+```
+If you used protected mode, uninstall it from `C:\Program Files\sqlmcp-broker` (`install-protected.ps1
+-Uninstall` from there) and install it again: it now lives in `C:\Program Files\dbbroker`.
+
 ## Development
 
 ```powershell
 uv run pytest        # no SQL Server needed; one test uses keepassxc-cli, if present, to check compatibility
 ```
+
+## License
+
+[Apache-2.0](LICENSE)

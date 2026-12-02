@@ -13,7 +13,7 @@ confirm_timeout = 120      # seconds to approve a write before it is rejected au
 
 [vault]
 # mode = "auto"            # auto (the secure one if it exists, otherwise the insecure one) | secure | insecure
-# name = "sqlmcp"          # vault name (to have several)
+# name = "default"         # vault name (to have several)
 #
 # Your own vault instead of the one -NewVault creates (e.g. a group exported with KeePassXC's KeeShare).
 # Each root entry is a connection: UserName/Password + attributes server, port, database, …
